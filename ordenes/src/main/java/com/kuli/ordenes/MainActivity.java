@@ -3542,7 +3542,8 @@ public class MainActivity extends Activity {
             else if (carpetasWk == 0) msg = "No he encontrado ninguna carpeta WK... dentro de Descargas";
             else if (copiadas == 0) msg = "Encontradas " + carpetasWk + " carpetas WK con " + fotosVistas + " fotos: " + yaEstaban + " ya estaban en la app, 0 nuevas";
             else msg = "↩ Recuperadas " + copiadas + (copiadas == 1 ? " foto" : " fotos") + " en " + ordenes + (ordenes == 1 ? " orden" : " órdenes") + ". En Descargas no se ha borrado nada.";
-            runOnUiThread(() -> { avisoLargo(msg); if (copiadas > 0) { try { recreate(); } catch (Throwable ignorar) { } } });
+            final boolean huboCopias = copiadas > 0;
+            runOnUiThread(() -> { avisoLargo(msg); if (huboCopias) { try { recreate(); } catch (Throwable ignorar) { } } });
         });
     }
 
