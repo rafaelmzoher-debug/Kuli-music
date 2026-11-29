@@ -881,6 +881,9 @@ public class MainActivity extends Activity {
         lmes.leftMargin = dp(10);
         filaC.addView(mes, lmes);
         p.addView(filaC, margen(-1, -2, 4));
+        Button rec = boton("↩ Recuperar fotos de Descargas", false);
+        rec.setOnClickListener(v -> recuperarFotosDeDescargas());
+        p.addView(rec, margen(-1, dp(46), 4));
         Button res = boton("📍 Resumen de trabajos (WK y direcciones)", false);
         res.setOnClickListener(v -> resumenTrabajos());
         p.addView(res, margen(-1, dp(46), 4));
@@ -3487,6 +3490,43 @@ public class MainActivity extends Activity {
     private int contarFotos(String orden) {
         File[] fs = new File(raiz, orden).listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg"));
         return fs == null ? 0 : fs.length;
+    }
+
+    // V244: mete en la app las fotos que están sueltas en Descargas/WK... (no borra nada de Descargas).
+    private void recuperarFotosDeDescargas() {
+        if (!tienePermiso()) return;
+        aviso("Buscando fotos en Descargas…");
+        hilos.execute(() -> {
+            int copiadas = 0, yaEstaban = 0, ordenes = 0;
+            try {
+                File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                File[] carpetas = dl.listFiles();
+                if (carpetas != null) for (File c : carpetas) {
+                    if (!c.isDirectory() || !c.getName().toUpperCase(Locale.ROOT).startsWith("WK")) continue;
+                    File[] fs = c.listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg"));
+                    if (fs == null || fs.length == 0) continue;
+                    File destino = new File(raiz, limpiar(c.getName()));
+                    boolean tocada = false;
+                    for (File f : fs) {
+                        File d = new File(destino, f.getName());
+                        if (d.exists() && d.length() == f.length()) { yaEstaban++; continue; }
+                        if (d.exists()) d = new File(destino, "rec_" + f.getName());
+                        try {
+                            copiarArchivo(f, d);
+                            d.setLastModified(f.lastModified());
+                            guardarEspejo(d);
+                            File rb = respaldoDe(d); if (!rb.exists()) copiarArchivo(d, rb);
+                            copiadas++; tocada = true;
+                        } catch (Throwable t) { android.util.Log.e("KULI_ORDENES", "Recuperar foto", t); }
+                    }
+                    if (tocada) { ordenes++; guardarConteoFotos(destino.getName()); }
+                }
+            } catch (Throwable t) { android.util.Log.e("KULI_ORDENES", "Recuperar de Descargas", t); }
+            final String msg = copiadas == 0
+                ? "No había fotos nuevas que recuperar (" + yaEstaban + " ya estaban en la app)"
+                : "↩ Recuperadas " + copiadas + (copiadas == 1 ? " foto" : " fotos") + " en " + ordenes + (ordenes == 1 ? " orden" : " órdenes") + ". En Descargas no se ha borrado nada.";
+            runOnUiThread(() -> { avisoLargo(msg); try { recreate(); } catch (Throwable ignorar) { } });
+        });
     }
 
     private void guardarConteoFotos(String orden) {
