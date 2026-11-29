@@ -3492,22 +3492,37 @@ public class MainActivity extends Activity {
         return fs == null ? 0 : fs.length;
     }
 
-    // V244: mete en la app las fotos que están sueltas en Descargas/WK... (no borra nada de Descargas).
+    // V245: busca en Descargas (en cualquier subcarpeta) carpetas WK... con fotos y las mete en la app. No borra nada.
+    private void buscarCarpetasWk(File dir, int nivel, ArrayList<File> out) {
+        if (dir == null || nivel > 5) return;
+        File[] hijos = dir.listFiles();
+        if (hijos == null) return;
+        for (File h : hijos) {
+            if (!h.isDirectory()) continue;
+            if (h.getName().toUpperCase(Locale.ROOT).startsWith("WK")) out.add(h);
+            else buscarCarpetasWk(h, nivel + 1, out);
+        }
+    }
+
     private void recuperarFotosDeDescargas() {
         if (!tienePermiso()) return;
         aviso("Buscando fotos en Descargas…");
         hilos.execute(() -> {
-            int copiadas = 0, yaEstaban = 0, ordenes = 0;
+            int copiadas = 0, yaEstaban = 0, ordenes = 0, carpetasWk = 0, fotosVistas = 0;
+            boolean sinAcceso = false;
             try {
                 File dl = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-                File[] carpetas = dl.listFiles();
-                if (carpetas != null) for (File c : carpetas) {
-                    if (!c.isDirectory() || !c.getName().toUpperCase(Locale.ROOT).startsWith("WK")) continue;
-                    File[] fs = c.listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg"));
+                if (dl.listFiles() == null) sinAcceso = true;
+                ArrayList<File> carpetas = new ArrayList<>();
+                buscarCarpetasWk(dl, 0, carpetas);
+                for (File c : carpetas) {
+                    carpetasWk++;
+                    File[] fs = c.listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg") || n.toLowerCase(Locale.ROOT).endsWith(".jpeg"));
                     if (fs == null || fs.length == 0) continue;
                     File destino = new File(raiz, limpiar(c.getName()));
                     boolean tocada = false;
                     for (File f : fs) {
+                        fotosVistas++;
                         File d = new File(destino, f.getName());
                         if (d.exists() && d.length() == f.length()) { yaEstaban++; continue; }
                         if (d.exists()) d = new File(destino, "rec_" + f.getName());
@@ -3522,10 +3537,12 @@ public class MainActivity extends Activity {
                     if (tocada) { ordenes++; guardarConteoFotos(destino.getName()); }
                 }
             } catch (Throwable t) { android.util.Log.e("KULI_ORDENES", "Recuperar de Descargas", t); }
-            final String msg = copiadas == 0
-                ? "No había fotos nuevas que recuperar (" + yaEstaban + " ya estaban en la app)"
-                : "↩ Recuperadas " + copiadas + (copiadas == 1 ? " foto" : " fotos") + " en " + ordenes + (ordenes == 1 ? " orden" : " órdenes") + ". En Descargas no se ha borrado nada.";
-            runOnUiThread(() -> { avisoLargo(msg); try { recreate(); } catch (Throwable ignorar) { } });
+            final String msg;
+            if (sinAcceso) msg = "No puedo leer la carpeta Descargas (falta permiso de acceso a todos los archivos)";
+            else if (carpetasWk == 0) msg = "No he encontrado ninguna carpeta WK... dentro de Descargas";
+            else if (copiadas == 0) msg = "Encontradas " + carpetasWk + " carpetas WK con " + fotosVistas + " fotos: " + yaEstaban + " ya estaban en la app, 0 nuevas";
+            else msg = "↩ Recuperadas " + copiadas + (copiadas == 1 ? " foto" : " fotos") + " en " + ordenes + (ordenes == 1 ? " orden" : " órdenes") + ". En Descargas no se ha borrado nada.";
+            runOnUiThread(() -> { avisoLargo(msg); if (copiadas > 0) { try { recreate(); } catch (Throwable ignorar) { } } });
         });
     }
 
