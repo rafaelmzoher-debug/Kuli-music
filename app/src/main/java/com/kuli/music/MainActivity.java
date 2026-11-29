@@ -600,6 +600,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        registrarRuido();
         if (!fundidoArrancado) { fundidoArrancado = true; ui.post(fundido); } // V356: el vigilante de la mezcla siempre activo
         ui.removeCallbacks(ticker);
         ui.post(ticker);
@@ -726,11 +727,8 @@ public class MainActivity extends Activity {
         try {
             int duracion = reproductor.getDuration();
             int pos = reproductor.getCurrentPosition();
-            if (!djLista() && modoDjActivo && colaDj != null && !colaDj.isEmpty() && duracion > 12000 && (duracion - pos) <= 6000 && !djCambiando) {
-                djCambiando = true;
-                indiceDj = (indiceDj + 1) % colaDj.size();
-                reproducirConFundidoDj(colaDj.get(indiceDj));
-                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> djCambiando = false, 7500);
+            if (!djLista() && modoDjActivo && colaDj != null && !colaDj.isEmpty() && !mezclando) {
+                sincronizarListaDj(); // V357: un solo motor de mezcla; si se desincroniza se recompone, no se corta la canción
             }
             if (!arrastrando) {
                 barra.setMax(Math.max(duracion, 1));
@@ -1387,6 +1385,65 @@ public class MainActivity extends Activity {
         catch (Throwable ignored) { }
     }
 
+    // V357: una sola petición de foco con escucha: si entra una llamada o el aviso del GPS se pausa y se reanuda sola.
+    private android.media.AudioFocusRequest focoReq = null;
+    private boolean pausadoPorFoco = false;
+    private static boolean ruidoRegistrado = false;
+    private void pedirFocoUnico(android.media.AudioAttributes aa) {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null) return;
+            if (focoReq == null) {
+                focoReq = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(aa)
+                    .setOnAudioFocusChangeListener(cambio -> {
+                        try {
+                            if (cambio == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT || cambio == android.media.AudioManager.AUDIOFOCUS_LOSS) {
+                                if (reproductor != null && reproductor.isPlaying()) {
+                                    reproductor.pause(); estado.setText("Ⅱ EN PAUSA");
+                                    actualizarNotificacionSegundoPlano(false);
+                                    pausadoPorFoco = (cambio == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+                                }
+                            } else if (cambio == android.media.AudioManager.AUDIOFOCUS_GAIN) {
+                                if (pausadoPorFoco && reproductor != null && !reproductor.isPlaying()) {
+                                    reproductor.start(); estado.setText("▶ REPRODUCIENDO");
+                                    actualizarNotificacionSegundoPlano(true);
+                                }
+                                pausadoPorFoco = false;
+                            }
+                        } catch (Throwable ignorar) { }
+                    }, ui).build();
+            }
+            am.requestAudioFocus(focoReq);
+        } catch (Throwable ignorar) { }
+    }
+    // V357: si se desconecta el Bluetooth del coche, la música se pausa en vez de saltar al altavoz del móvil.
+    private void registrarRuido() {
+        if (ruidoRegistrado) return;
+        try {
+            getApplicationContext().registerReceiver(new android.content.BroadcastReceiver() {
+                @Override public void onReceive(Context c, Intent i) {
+                    MainActivity m = instancia;
+                    if (m == null) return;
+                    try {
+                        if (m.reproductor != null && m.reproductor.isPlaying()) {
+                            m.reproductor.pause(); m.estado.setText("Ⅱ EN PAUSA");
+                            m.actualizarNotificacionSegundoPlano(false);
+                        }
+                    } catch (Throwable ignorar) { }
+                }
+            }, new android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY));
+            ruidoRegistrado = true;
+        } catch (Throwable ignorar) { }
+    }
+    // V357: «play» o «pausa» del coche: sólo actúa si hace falta (antes era un interruptor y al conectar pausaba la música).
+    void ordenarPlayPause(boolean quierePlay) {
+        try {
+            boolean suena = reproductor != null && reproductor.isPlaying();
+            if (reproductor == null || suena != quierePlay) alternarDesdeNotificacion();
+        } catch (Throwable ignorar) { }
+    }
+
     private MediaPlayer abrirReproductor(Uri uri) throws Exception {
         MediaPlayer mp = new MediaPlayer();
         try {
@@ -1395,14 +1452,7 @@ public class MainActivity extends Activity {
                         .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                         .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build();
                 mp.setAudioAttributes(aa);
-                android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-                if (am != null) {
-                    if (android.os.Build.VERSION.SDK_INT >= 26) {
-                        am.requestAudioFocus(new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(aa).build());
-                    } else {
-                        am.requestAudioFocus(null, android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.AUDIOFOCUS_GAIN);
-                    }
-                }
+                pedirFocoUnico(aa);
             } catch (Exception ignored) { }
             try { mp.setAudioSessionId(sesionAudio()); } catch (Exception ignored) { }
             mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
@@ -2094,6 +2144,7 @@ public class MainActivity extends Activity {
     }
 
     private int indiceSiguiente() {
+        if (djLista()) return (indiceDj + 1) % colaDj.size(); // V357: el DJ manda siempre, aunque esté el aleatorio puesto
         if (aleatorio && listaFavoritas.size() > 1) return azarFresco();
         if (!modoLista || listaFavoritas.isEmpty()) return -1;
         if (djLista()) return (indiceDj + 1) % colaDj.size();
@@ -4914,6 +4965,23 @@ public class MainActivity extends Activity {
         djMixHandler.postDelayed(djMixWatcher, 500);
     }
 
+    // V357: recompone la lista del DJ con la canción que suena ahora, sin cortar el sonido.
+    private void sincronizarListaDj() {
+        try {
+            if (uriActual != null && "file".equals(uriActual.getScheme()) && uriActual.getPath() != null) {
+                for (int k = 0; k < colaDj.size(); k++)
+                    if (colaDj.get(k).getAbsolutePath().equals(uriActual.getPath())) { indiceDj = k; break; }
+            }
+            listaFavoritas.clear();
+            for (java.io.File x : colaDj) listaFavoritas.add(Uri.fromFile(x).toString());
+            colaDjListada = colaDj;
+            modoLista = true;
+            posicionFavorita = indiceDj;
+            prepararSiguiente();
+            refrescarEtiquetaDj();
+        } catch (Throwable ignorar) { }
+    }
+
     private void reproducirConFundidoDj(java.io.File f) {
         detenerMezclaDj();
         registrarEscuchada(Uri.fromFile(f).toString());
@@ -4923,7 +4991,7 @@ public class MainActivity extends Activity {
             btnDjRef.setText(etq != null ? "🎧 " + etq : ("🎧 DJ · " + estNow));
         }
         mantenerDj = true;
-        if (colaDj != colaDjListada) {
+        if (colaDj != colaDjListada || listaFavoritas.size() != colaDj.size()) {
             listaFavoritas.clear();
             for (java.io.File x : colaDj) listaFavoritas.add(Uri.fromFile(x).toString());
             colaDjListada = colaDj;
