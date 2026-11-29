@@ -25,13 +25,19 @@ public class KuliPlaybackService extends Service {
         mediaSession = new MediaSession(this, "KuliMusicSession");
         mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         mediaSession.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { enviarAccion(ACTION_TOGGLE); }
-            @Override public void onPause() { enviarAccion(ACTION_TOGGLE); }
+            @Override public void onPlay() { enviarPlayPause(true); }
+            @Override public void onPause() { enviarPlayPause(false); }
             @Override public void onSkipToNext() { enviarAccion(ACTION_NEXT); }
             @Override public void onSkipToPrevious() { enviarAccion(ACTION_PREV); }
             @Override public void onStop() { enviarAccion(ACTION_TOGGLE); }
         });
         mediaSession.setActive(true);
+    }
+
+    private void enviarPlayPause(final boolean play) {
+        final MainActivity m = MainActivity.instancia;
+        if (m == null) { if (play) enviarAccion(ACTION_TOGGLE); return; }
+        new Handler(Looper.getMainLooper()).post(() -> { try { m.ordenarPlayPause(play); } catch (Throwable ignorar) { } });
     }
 
     private void enviarAccion(final String act) {
@@ -59,10 +65,11 @@ public class KuliPlaybackService extends Service {
             enviarAccion(action);
             return START_STICKY;
         }
+        if (intent == null) { stopSelf(); return START_NOT_STICKY; } // V357: reinicio por Android sin música = no mostrar «sonando» falso
         String titulo = intent != null && intent.getStringExtra("titulo") != null ? intent.getStringExtra("titulo") : "Kuli Music";
         boolean sonando = intent == null || intent.getBooleanExtra("sonando", true);
         actualizarSesionCoche(titulo, artistaActual, portadaActual, sonando);
-        startForeground(1001, buildNotif(titulo, sonando));
+        try { startForeground(1001, buildNotif(titulo, sonando)); } catch (Throwable ignorar) { }
         return START_STICKY;
     }
 
