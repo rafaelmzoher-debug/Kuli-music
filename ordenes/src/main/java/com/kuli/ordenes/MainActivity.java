@@ -371,6 +371,7 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception e) { android.util.Log.e("KULI_ORDENES", "Respaldo de fotos", e); }
             revisarFotosPerdidas(); // V238
+            ui_cierreMes(); // V243
             final int n = restauradas;
             if (n > 0) runOnUiThread(() -> avisoLargo("↩ He recuperado " + n + (n == 1 ? " foto" : " fotos") + " que se habían borrado del móvil"));
         });
@@ -386,8 +387,24 @@ public class MainActivity extends Activity {
             .setItems(new String[]{"Este mes", "El mes pasado"}, (d, i) -> excelDelMes(i)).setNegativeButton("CANCELAR", null).show();
     }
 
-    private void excelDelMes(final int atras) {
-        aviso("Preparando el Excel…");
+    // V243: el día 1 (o la primera vez que abres la app en el mes nuevo) guarda solo el Excel del mes anterior.
+    private void ui_cierreMes() {
+        try {
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.add(java.util.Calendar.MONTH, -1);
+            final String clave = new SimpleDateFormat("yyyy-MM", Locale.US).format(cal.getTime());
+            android.content.SharedPreferences sp = getSharedPreferences("kuli_cierre_mes", MODE_PRIVATE);
+            String ultimo = sp.getString("ultimo", null);
+            if (ultimo == null) { sp.edit().putString("ultimo", clave).apply(); return; } // primera vez: no genera nada antiguo
+            if (clave.equals(ultimo)) return;
+            runOnUiThread(() -> excelDelMes(1, true));
+        } catch (Throwable t) { android.util.Log.e("KULI_ORDENES", "Cierre de mes", t); }
+    }
+
+    private void excelDelMes(final int atras) { excelDelMes(atras, false); }
+
+    private void excelDelMes(final int atras, final boolean auto) {
+        if (!auto) aviso("Preparando el Excel…");
         hilos.execute(() -> {
             try {
                 java.util.Calendar cal = java.util.Calendar.getInstance();
@@ -425,6 +442,11 @@ public class MainActivity extends Activity {
                 try (FileOutputStream o = new FileOutputStream(new File(ex, nombre))) { o.write(sb.toString().getBytes("UTF-8")); }
                 final int total = filas.size();
                 final Uri uri = Uri.parse("content://com.kuli.ordenes.fotos/" + Uri.encode(nombre));
+                if (auto) {
+                    getSharedPreferences("kuli_cierre_mes", MODE_PRIVATE).edit().putString("ultimo", nombre.substring(9, 16)).apply();
+                    runOnUiThread(() -> { if (total > 0) avisoLargo("📁 Mes cerrado: Excel de " + nombre.substring(9, 16) + " guardado en la carpeta Excel (" + total + " líneas). Puedes enviarlo desde 📊 Excel del mes → El mes pasado"); });
+                    return;
+                }
                 runOnUiThread(() -> {
                     if (total == 0) { aviso("No hay material apuntado en ese mes"); return; }
                     Intent i = new Intent(Intent.ACTION_SEND);
@@ -436,7 +458,7 @@ public class MainActivity extends Activity {
                 });
             } catch (Throwable t) {
                 android.util.Log.e("KULI_ORDENES", "Excel del mes", t);
-                runOnUiThread(() -> aviso("No se pudo hacer el Excel"));
+                if (!auto) runOnUiThread(() -> aviso("No se pudo hacer el Excel"));
             }
         });
     }
