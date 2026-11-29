@@ -881,9 +881,9 @@ public class MainActivity extends Activity {
         lmes.leftMargin = dp(10);
         filaC.addView(mes, lmes);
         p.addView(filaC, margen(-1, -2, 4));
-        Button rec = boton("↩ Recuperar fotos de Descargas", false);
-        rec.setOnClickListener(v -> recuperarFotosDeDescargas());
-        p.addView(rec, margen(-1, dp(46), 4));
+        Button btnRecFotos = boton("↩ Recuperar fotos de Descargas", false);
+        btnRecFotos.setOnClickListener(v -> recuperarFotosDeDescargas());
+        p.addView(btnRecFotos, margen(-1, dp(46), 4));
         Button res = boton("📍 Resumen de trabajos (WK y direcciones)", false);
         res.setOnClickListener(v -> resumenTrabajos());
         p.addView(res, margen(-1, dp(46), 4));
