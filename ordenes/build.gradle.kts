@@ -1,4 +1,4 @@
-plugins { id("com.android.application") }
+8plugins { id("com.android.application") }
 android {
     signingConfigs {
         getByName("debug") {
@@ -20,8 +20,8 @@ android {
         applicationId = "com.kuli.ordenes"
         minSdk = 26
         targetSdk = 28
-        versionCode = 59
-        versionName = "2.46"
+        versionCode = 61
+        versionName = "2.48"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
