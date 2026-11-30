@@ -1301,6 +1301,27 @@ public class MainActivity extends Activity {
             td.setPadding(dp(4), dp(8), dp(4), dp(2));
             p.addView(td);
         }
+        // V248: incidencia, duración y cómo llegar
+        final String durTxt2 = textoDuracion(nombre);
+        final String incTxt2 = textoIncidencia(nombre);
+        if (!durTxt2.isEmpty() || !incTxt2.isEmpty()) {
+            TextView txtDurInc = texto((incTxt2.isEmpty() ? "" : "⚠ " + incTxt2) + (incTxt2.isEmpty() || durTxt2.isEmpty() ? "" : "\n") + durTxt2,
+                13, incTxt2.isEmpty() ? GRIS : Color.rgb(255, 190, 90), false);
+            txtDurInc.setPadding(dp(4), dp(4), dp(4), dp(2));
+            p.addView(txtDurInc);
+        }
+        LinearLayout filaNavInc = new LinearLayout(this);
+        if (!dtos[1].isEmpty()) {
+            Button btnIrMapa = boton("🧭 Cómo llegar", false);
+            btnIrMapa.setOnClickListener(v -> abrirMapa(dtos[1]));
+            filaNavInc.addView(btnIrMapa, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        }
+        Button btnIncid = boton(incTxt2.isEmpty() ? "⚠ Incidencia" : "⚠ Cambiar incidencia", false);
+        btnIncid.setOnClickListener(v -> elegirIncidencia(nombre));
+        LinearLayout.LayoutParams lpIncid = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        if (!dtos[1].isEmpty()) lpIncid.leftMargin = dp(8);
+        filaNavInc.addView(btnIncid, lpIncid);
+        p.addView(filaNavInc, margen(-1, -2, 4));
         final ArrayList<String> usado = leerMaterial(nombre);
         if (!usado.isEmpty()) {
             TextView mt = texto("📦 Material usado en esta orden: " + usado.size() + "  (toca para ver o quitar)", 13, GRIS, false);
@@ -2338,6 +2359,59 @@ public class MainActivity extends Activity {
                 try (FileOutputStream o = new FileOutputStream(new File(dirOrden, "datos.txt"))) { o.write(txt.getBytes("UTF-8")); }
                 catch (Exception e) { aviso("No se pudo guardar"); return; }
                 aviso("✓ Datos guardados");
+                mostrarOrden(orden);
+            }).setNegativeButton("CANCELAR", null).show();
+    }
+
+    // ---------- V248: cómo llegar, duración e incidencias ----------
+    private void abrirMapa(String dir) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(dir)))); }
+        catch (Throwable t) { aviso("No encuentro una app de mapas"); }
+    }
+
+    private String textoDuracion(String orden) {
+        try {
+            long min = Long.MAX_VALUE, max = 0;
+            int n = 0;
+            for (File f : fotosDe(orden)) {
+                long t = fechaDeArchivo(f);
+                if (t <= 0) continue;
+                n++;
+                if (t < min) min = t;
+                if (t > max) max = t;
+            }
+            if (n < 2 || max - min < 60000L || max - min > 12 * 3600000L) return "";
+            long m = (max - min) / 60000L;
+            SimpleDateFormat hh = new SimpleDateFormat("HH:mm", Locale.ROOT);
+            return "⏱ " + (m >= 60 ? (m / 60) + " h " + (m % 60) + " min" : m + " min")
+                + "  (" + hh.format(new Date(min)) + " → " + hh.format(new Date(max)) + ")";
+        } catch (Throwable t) { return ""; }
+    }
+
+    private File incidenciaFile(String orden) { return new File(new File(raiz, limpiar(orden)), "incidencia.txt"); }
+
+    private String textoIncidencia(String orden) {
+        File f = incidenciaFile(orden);
+        if (!f.exists()) return "";
+        try (InputStream in = new java.io.FileInputStream(f)) { return new String(leerTodo(in), "UTF-8").trim(); }
+        catch (Throwable t) { return ""; }
+    }
+
+    private void elegirIncidencia(final String orden) {
+        final String[] motivos = {"Cliente ausente", "Sin acceso (edificio, arqueta o permiso)", "Falta material",
+            "Avería de red (no es de la instalación)", "Cliente rechaza o cancela", "Otro motivo"};
+        ArrayList<String> op = new ArrayList<>(Arrays.asList(motivos));
+        if (incidenciaFile(orden).exists()) op.add("✖ Quitar la incidencia");
+        new AlertDialog.Builder(this).setTitle("⚠ Incidencia · orden " + orden)
+            .setItems(op.toArray(new String[0]), (d, i) -> {
+                File fi = incidenciaFile(orden);
+                if (i >= motivos.length) { fi.delete(); aviso("Incidencia quitada"); mostrarOrden(orden); return; }
+                try {
+                    fi.getParentFile().mkdirs();
+                    String txt = motivos[i] + "  (" + new SimpleDateFormat("dd/MM HH:mm", Locale.ROOT).format(new Date()) + ")";
+                    try (FileOutputStream o = new FileOutputStream(fi)) { o.write(txt.getBytes("UTF-8")); }
+                    aviso("⚠ Incidencia apuntada");
+                } catch (Exception e) { aviso("No se pudo guardar"); }
                 mostrarOrden(orden);
             }).setNegativeButton("CANCELAR", null).show();
     }
@@ -3753,7 +3827,7 @@ public class MainActivity extends Activity {
                 salida = new File(dir, base + ".jpg");
                 int n = 1;
                 while (salida.exists()) salida = new File(dir, base + "_" + (n++) + ".jpg");
-                try (FileOutputStream o = new FileOutputStream(salida)) { sellada.compress(Bitmap.CompressFormat.JPEG, 92, o); }
+                try (FileOutputStream o = new FileOutputStream(salida)) { sellada.compress(Bitmap.CompressFormat.JPEG, 82, o); } // V247: calidad 82 (antes 92): fotos más ligeras, los códigos se leen igual
                 MediaScannerConnection.scanFile(this, new String[]{salida.getAbsolutePath()}, new String[]{"image/jpeg"}, null);
                 try { copiarArchivo(salida, respaldoDe(salida)); } catch (Exception e) { android.util.Log.e("KULI_ORDENES", "Respaldo de la foto", e); }
                 guardarEspejo(salida); // V234
