@@ -578,7 +578,54 @@ public class MainActivity extends Activity {
             .setPositiveButton("CERRAR", null).show();
     }
 
-    private void hacerAlbaran(File f, boolean vaciar, AlbaranPdf.Resultado pdf) {
+    // V246: memoria permanente de albaranes cargados (no se borra al poner el almacén a cero).
+    private void sembrarAlbaranesCargados() {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("kuli_albaranes", MODE_PRIVATE);
+            if (sp.getBoolean("sembrado", false)) return;
+            java.util.HashSet<String> ids = new java.util.HashSet<>(sp.getStringSet("ids", new java.util.HashSet<String>()));
+            for (String linea : CUADRE_ALB) ids.add("26/" + linea.split("\\|")[0]);
+            sp.edit().putStringSet("ids", ids).putBoolean("sembrado", true).apply();
+        } catch (Throwable ignorar) { }
+    }
+
+    private boolean albCargadoAntes(String id) {
+        if (id == null || id.isEmpty()) return false;
+        try {
+            sembrarAlbaranesCargados();
+            return getSharedPreferences("kuli_albaranes", MODE_PRIVATE).getStringSet("ids", new java.util.HashSet<String>()).contains(id);
+        } catch (Throwable t) { return false; }
+    }
+
+    private void marcarAlbCargado(String id) {
+        if (id == null || id.isEmpty()) return;
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("kuli_albaranes", MODE_PRIVATE);
+            java.util.HashSet<String> ids = new java.util.HashSet<>(sp.getStringSet("ids", new java.util.HashSet<String>()));
+            ids.add(id);
+            sp.edit().putStringSet("ids", ids).apply();
+        } catch (Throwable ignorar) { }
+    }
+
+    private String idDePdf(String nombre) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^alb[_ -]?(\\d{2})(\\d{7})").matcher(nombre == null ? "" : nombre);
+        return m.find() ? m.group(1) + "/" + m.group(2) : "";
+    }
+
+    private void hacerAlbaran(final File f, final boolean vaciar, final AlbaranPdf.Resultado pdf) {
+        final String idAlb = datoDe(f, "ALBARAN");
+        if (!vaciar && albCargadoAntes(idAlb)) {
+            new AlertDialog.Builder(this).setTitle("⚠ Albarán ya cargado")
+                .setMessage("El albarán " + idAlb + " ya lo cargaste antes.\n\nSi lo cargas otra vez, se suma material de más.\n\nSolo cárgalo si estás seguro de que ese material NO está ya contado en el almacén.")
+                .setPositiveButton("NO CARGAR", (d, w) -> mostrarAlmacen())
+                .setNegativeButton("CARGAR IGUALMENTE", (d, w) -> hacerAlbaranYa(f, vaciar, pdf))
+                .setCancelable(false).show();
+            return;
+        }
+        hacerAlbaranYa(f, vaciar, pdf);
+    }
+
+    private void hacerAlbaranYa(File f, boolean vaciar, AlbaranPdf.Resultado pdf) {
         try {
             java.util.TreeMap<String, Integer> antes = fotoAlmacen();
             int totalAntes = almacen.total();
@@ -600,6 +647,7 @@ public class MainActivity extends Activity {
             if (pdf != null) sb.append(comprobarReposicion(pdf));
             aviso("✓ " + r);
             apuntarHistorial(f, totalAntes, almacen.total(), pdf != null);
+            marcarAlbCargado(datoDe(f, "ALBARAN"));
             sb.insert(0, "Cargado el " + new SimpleDateFormat("dd/MM/yyyy 'a las' HH:mm", Locale.ROOT).format(new Date()) + "\n\n");
             new AlertDialog.Builder(this).setTitle("✓ Albarán cargado").setMessage(sb.toString()).setPositiveButton("OK", null).show();
         } catch (IllegalStateException e) {
@@ -631,7 +679,7 @@ public class MainActivity extends Activity {
             File nuevo = null;
             for (File f : fs) {
                 String clave = f.getName() + "|" + f.length();
-                if (!vistos.contains(clave) && (nuevo == null || f.lastModified() > nuevo.lastModified())) nuevo = f;
+                if (!vistos.contains(clave) && !albCargadoAntes(idDePdf(f.getName())) && (nuevo == null || f.lastModified() > nuevo.lastModified())) nuevo = f;
             }
             if (nuevo == null) return;
             final File cand = nuevo;
