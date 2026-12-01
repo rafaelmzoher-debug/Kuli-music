@@ -172,7 +172,7 @@ public class MainActivity extends Activity {
             float vn = (float) Math.sin(t * Math.PI / 2), va = (float) Math.cos(t * Math.PI / 2);
             try { if (reproductor != null) reproductor.setVolume(vn, vn); } catch (Exception ignorar) { }
             try { if (mezclaAnterior != null) mezclaAnterior.setVolume(va, va); } catch (Exception ignorar) { }
-            if (t >= 1f) { cancelarMezcla(); return; }
+            if (t >= 1f) { cancelarMezcla(); prepararSiguiente(); return; } // V358: la siguiente se carga al terminar la mezcla
             ui.postDelayed(this, 80);
         }
     };
@@ -211,8 +211,7 @@ public class MainActivity extends Activity {
             reproductor.setOnCompletionListener(mp -> alTerminar());
             estado.setText("🎛 MEZCLANDO");
             iniciarServicio();
-            prepararSiguiente();
-            ui.post(rampaMezcla);
+            ui.post(rampaMezcla); // V358: ya no se carga otra canción mientras se mezcla (era lo que entrecortaba)
         } catch (Exception e) {
             android.util.Log.e("KULI_DJ", "Mezcla", e);
             cancelarMezcla();
@@ -1317,6 +1316,9 @@ public class MainActivity extends Activity {
         if (reproductor == null && ultimaUri != null) {
             Uri u = ultimaUri; ultimaUri = null;
             posicionPendienteMs = getSharedPreferences("kuli_ajustes", MODE_PRIVATE).getInt("ultima_pos", 0);
+            long ts = getSharedPreferences("kuli_dj_sesion", MODE_PRIVATE).getLong("ts", 0);
+            boolean mucho = ts > 0 && System.currentTimeMillis() - ts > 10L * 60000L;
+            if (restaurarSesionDj(u, mucho)) return;
             reproducir(u);
             return;
         }
@@ -1427,6 +1429,7 @@ public class MainActivity extends Activity {
                     if (m == null) return;
                     try {
                         if (m.reproductor != null && m.reproductor.isPlaying()) {
+                            m.pausadoDesdeMs = System.currentTimeMillis();
                             m.reproductor.pause(); m.estado.setText("Ⅱ EN PAUSA");
                             m.actualizarNotificacionSegundoPlano(false);
                         }
@@ -1440,6 +1443,13 @@ public class MainActivity extends Activity {
     void ordenarPlayPause(boolean quierePlay) {
         try {
             boolean suena = reproductor != null && reproductor.isPlaying();
+            if (!quierePlay && suena) pausadoDesdeMs = System.currentTimeMillis();
+            if (quierePlay && !suena && reproductor != null && pausadoDesdeMs > 0
+                && System.currentTimeMillis() - pausadoDesdeMs > 10L * 60000L && (modoDjActivo || modoLista)) {
+                pausadoDesdeMs = 0;
+                saltar(1); // V358: pausa larga (te bajaste del coche): sigue con la siguiente, no repite la misma a medias
+                return;
+            }
             if (reproductor == null || suena != quierePlay) alternarDesdeNotificacion();
         } catch (Throwable ignorar) { }
     }
@@ -1458,7 +1468,7 @@ public class MainActivity extends Activity {
             mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
             mp.setDataSource(this, uri);
             mp.prepare();
-            aplicarEcualizador();
+            if (ecualizador == null || refuerzo == null) aplicarEcualizador(); // V358: no retocar el ecualizador en plena mezcla
             return mp;
         } catch (Exception e) {
             mp.release();
@@ -2104,7 +2114,9 @@ public class MainActivity extends Activity {
         } catch (Throwable ignorar) { }
     }
 
+    private int tokenSig = 0;
     private void liberarSiguiente() {
+        tokenSig++;
         if (siguienteReproductor != null) {
             try { siguienteReproductor.release(); } catch (Exception ignored) { }
             siguienteReproductor = null;
@@ -2158,13 +2170,22 @@ public class MainActivity extends Activity {
         liberarSiguiente();
         int n = indiceSiguiente();
         if (n < 0 || reproductor == null) return;
-        Uri siguienteUri = Uri.parse(listaFavoritas.get(n));
+        final Uri siguienteUri = Uri.parse(listaFavoritas.get(n));
         if ("nas".equals(siguienteUri.getScheme())) { precargarNas(siguienteUri, n); return; }
-        try {
-            MediaPlayer proximo = abrirReproductor(Uri.parse(listaFavoritas.get(n)));
-            siguienteReproductor = proximo;
-            indicePreparado = n;
-        } catch (Exception ignored) { liberarSiguiente(); }
+        // V358: se prepara en segundo plano para no bloquear la pantalla ni cortar el sonido
+        final int miToken = tokenSig;
+        final int nF = n;
+        new Thread(() -> {
+            MediaPlayer proximo = null;
+            try { proximo = abrirReproductor(siguienteUri); } catch (Throwable ignorar) { }
+            final MediaPlayer pf = proximo;
+            ui.post(() -> {
+                if (pf == null) return;
+                if (miToken != tokenSig || reproductor == null) { try { pf.release(); } catch (Throwable ignorar) { } return; }
+                siguienteReproductor = pf;
+                indicePreparado = nF;
+            });
+        }).start();
     }
 
     private void alTerminar() {
@@ -4701,7 +4722,56 @@ public class MainActivity extends Activity {
         return modoDjActivo && colaDj != null && !colaDj.isEmpty() && colaDj == colaDjListada
             && modoLista && listaFavoritas.size() == colaDj.size();
     }
+    private java.util.List<java.io.File> colaDjGuardada = null;
+    private void guardarSesionDj() {
+        try {
+            if (!modoDjActivo || colaDj == null || colaDj.isEmpty()) return;
+            android.content.SharedPreferences.Editor ed = getSharedPreferences("kuli_dj_sesion", MODE_PRIVATE).edit();
+            if (colaDjGuardada != colaDj) {
+                StringBuilder sb = new StringBuilder();
+                for (java.io.File x : colaDj) sb.append(x.getAbsolutePath()).append('\n');
+                ed.putString("cola", sb.toString());
+                ed.putString("etiquetas", (etiquetasDj == null) ? "" : String.join("\n", etiquetasDj));
+                ed.putBoolean("bloques3", modoDjBloques3);
+                colaDjGuardada = colaDj;
+            }
+            ed.putInt("indice", indiceDj).putLong("ts", System.currentTimeMillis()).apply();
+        } catch (Throwable ignorar) { }
+    }
+
+    // V358: tras bajarte del coche y volver, el DJ sigue su lista (no vuelve a empezar por lo mismo).
+    private boolean restaurarSesionDj(Uri ultima, boolean pasoMucho) {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("kuli_dj_sesion", MODE_PRIVATE);
+            String cola = sp.getString("cola", "");
+            if (cola.isEmpty()) return false;
+            java.util.ArrayList<java.io.File> lista = new java.util.ArrayList<>();
+            for (String l : cola.split("\n")) if (!l.isEmpty() && new java.io.File(l).exists()) lista.add(new java.io.File(l));
+            int idx = sp.getInt("indice", 0);
+            if (lista.size() < 2) return false;
+            if (ultima != null && "file".equals(ultima.getScheme()) && ultima.getPath() != null) {
+                for (int k = 0; k < lista.size(); k++) if (lista.get(k).getAbsolutePath().equals(ultima.getPath())) { idx = k; break; }
+            }
+            if (idx < 0 || idx >= lista.size()) idx = 0;
+            if (pasoMucho) { idx = (idx + 1) % lista.size(); posicionPendienteMs = 0; }
+            etiquetasDj = new java.util.ArrayList<>();
+            String et = sp.getString("etiquetas", "");
+            if (!et.isEmpty()) etiquetasDj.addAll(java.util.Arrays.asList(et.split("\n")));
+            modoDjBloques3 = sp.getBoolean("bloques3", false) && etiquetasDj.size() == lista.size();
+            aleatorio = false;
+            repetir = true;
+            colaDj = lista;
+            indiceDj = idx;
+            modoDjActivo = true;
+            reproducirConFundidoDj(colaDj.get(indiceDj));
+            return true;
+        } catch (Throwable t) { return false; }
+    }
+
+    private long pausadoDesdeMs = 0;
+
     private void refrescarEtiquetaDj() {
+        guardarSesionDj();
         try {
             if (btnDjRef == null || !modoDjActivo || colaDj == null || indiceDj < 0 || indiceDj >= colaDj.size()) return;
             java.io.File f = colaDj.get(indiceDj);
@@ -4991,6 +5061,7 @@ public class MainActivity extends Activity {
             btnDjRef.setText(etq != null ? "🎧 " + etq : ("🎧 DJ · " + estNow));
         }
         mantenerDj = true;
+        guardarSesionDj();
         if (colaDj != colaDjListada || listaFavoritas.size() != colaDj.size()) {
             listaFavoritas.clear();
             for (java.io.File x : colaDj) listaFavoritas.add(Uri.fromFile(x).toString());
