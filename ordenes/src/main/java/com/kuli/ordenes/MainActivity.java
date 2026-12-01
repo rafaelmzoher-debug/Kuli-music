@@ -2005,6 +2005,17 @@ public class MainActivity extends Activity {
         Button exi = boton("📋  Existencias (por antigüedad)", false);
         exi.setOnClickListener(v -> mostrarExistencias());
         p.addView(exi, margen(-1, dp(46), 8));
+        // V249: traspaso de material a un compañero
+        LinearLayout filaT = new LinearLayout(this);
+        Button tra = boton("🔁 Traspaso a compañero", false);
+        tra.setOnClickListener(v -> traspasoInicio());
+        filaT.addView(tra, new LinearLayout.LayoutParams(0, dp(46), 1.4f));
+        Button traH = boton("📜 Traspasos", false);
+        traH.setOnClickListener(v -> verTraspasos());
+        LinearLayout.LayoutParams ltr = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        ltr.leftMargin = dp(8);
+        filaT.addView(traH, ltr);
+        p.addView(filaT, margen(-1, -2, 8));
         LinearLayout fila3 = new LinearLayout(this);
         Button inf = boton("📄 Informe", false);
         inf.setOnClickListener(v -> informeAlmacen());
@@ -2188,9 +2199,159 @@ public class MainActivity extends Activity {
             }).setNegativeButton("CANCELAR", null).show();
     }
 
+    // ---------- V249: Traspaso de material a un compañero ----------
+    // Sale de tu almacén y queda apuntado en «Almacen de Rafa/traspasos.txt»
+    // (fecha;compañero;material;código;serie). Se puede deshacer con «↶ Deshacer».
+    private File ficheroTraspasos() { return new File(raiz, "traspasos.txt"); }
+
+    private void traspasoInicio() {
+        if (almacen.lista().isEmpty()) { aviso("El almacén está vacío"); return; }
+        new AlertDialog.Builder(this).setTitle("🔁 Traspaso a compañero")
+            .setMessage("¿Cómo eliges el material que le pasas?")
+            .setPositiveButton("📷 ESCANEAR", (d, w) -> traspasoEscanear())
+            .setNeutralButton("📋 DE LA LISTA", (d, w) -> traspasoDeLista())
+            .setNegativeButton("CANCELAR", null).show();
+    }
+
+    private void traspasoEscanear() {
+        escanear(raw -> {
+            String r = raw.trim();
+            Almacen.Item it = almacen.buscarPorRaw(r);
+            if (it == null) it = almacen.buscarPorRaw(r.toUpperCase(Locale.ROOT));
+            if (it != null) { traspasoDatos(it, it.raws.contains(r) ? r : r.toUpperCase(Locale.ROOT)); return; }
+            if (Almacen.esEtiquetaLarga(r)) {
+                Almacen.Item porCod = almacen.buscar(Almacen.clave(r));
+                if (porCod != null) { traspasoElegirSerie(porCod); return; }
+            }
+            new AlertDialog.Builder(this).setTitle("No lo encuentro en tu almacén")
+                .setMessage("Ese código no está en tu almacén:\n" + r + "\n\n¿Lo eliges de la lista?")
+                .setPositiveButton("ELEGIR DE LA LISTA", (d, w) -> traspasoDeLista())
+                .setNegativeButton("CANCELAR", null).show();
+        });
+    }
+
+    private void traspasoDeLista() {
+        final ArrayList<Almacen.Item> items = new ArrayList<>();
+        for (Almacen.Item it : almacen.lista()) if (it.cantidad > 0) items.add(it);
+        if (items.isEmpty()) { aviso("No tienes material en el almacén"); return; }
+        String[] nombres = new String[items.size()];
+        for (int i = 0; i < items.size(); i++) nombres[i] = items.get(i).nombre + "  ×" + items.get(i).cantidad;
+        new AlertDialog.Builder(this).setTitle("🔁 ¿Qué material le pasas?")
+            .setItems(nombres, (d, i) -> traspasoElegirSerie(items.get(i)))
+            .setNegativeButton("CANCELAR", null).show();
+    }
+
+    // Si el material tiene números de serie, se elige cuál se va.
+    private void traspasoElegirSerie(final Almacen.Item it) {
+        if (it.cantidad <= 0) { aviso("No te queda «" + it.nombre + "»"); return; }
+        final ArrayList<String> series = new ArrayList<>(it.raws);
+        if (series.isEmpty()) { traspasoDatos(it, null); return; }
+        final boolean haySinSerie = it.cantidad > series.size();
+        String[] ops = new String[series.size() + (haySinSerie ? 1 : 0)];
+        for (int i = 0; i < series.size(); i++) ops[i] = series.get(i);
+        if (haySinSerie) ops[series.size()] = "Una sin número de serie";
+        new AlertDialog.Builder(this).setTitle("¿Cuál le pasas? · " + it.nombre)
+            .setItems(ops, (d, i) -> traspasoDatos(it, i < series.size() ? series.get(i) : null))
+            .setNegativeButton("CANCELAR", null).show();
+    }
+
+    private void traspasoDatos(final Almacen.Item it, final String serie) {
+        final SimpleDateFormat sf = new SimpleDateFormat("dd/MM/yyyy", Locale.ROOT);
+        LinearLayout caja = new LinearLayout(this);
+        caja.setOrientation(LinearLayout.VERTICAL);
+        caja.setPadding(dp(18), dp(8), dp(18), 0);
+        final EditText comp = campo("Nombre del compañero", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        String ultimo = getSharedPreferences("ordenes", MODE_PRIVATE).getString("ultCompanero", "");
+        comp.setText(ultimo);
+        caja.addView(comp, margen(-1, -2, 0));
+        final EditText fecha = campo("Fecha (dd/mm/aaaa)", InputType.TYPE_CLASS_DATETIME);
+        fecha.setText(sf.format(new Date()));
+        caja.addView(fecha, margen(-1, -2, 8));
+        LinearLayout filaF = new LinearLayout(this);
+        Button hoyB = boton("Hoy", false);
+        hoyB.setOnClickListener(v -> fecha.setText(sf.format(new Date())));
+        filaF.addView(hoyB, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        Button ayerB = boton("Ayer", false);
+        ayerB.setOnClickListener(v -> fecha.setText(sf.format(new Date(System.currentTimeMillis() - 86400000L))));
+        LinearLayout.LayoutParams la = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        la.leftMargin = dp(8);
+        filaF.addView(ayerB, la);
+        caja.addView(filaF, margen(-1, -2, 8));
+        new AlertDialog.Builder(this)
+            .setTitle("🔁 " + it.nombre + (serie == null ? "" : "\nSerie " + serie))
+            .setView(caja)
+            .setPositiveButton("TRASPASAR", (d, w) -> {
+                String c = comp.getText().toString().trim();
+                String f = fecha.getText().toString().trim();
+                if (c.isEmpty()) { aviso("Pon el nombre del compañero"); traspasoDatos(it, serie); return; }
+                if (f.isEmpty()) f = sf.format(new Date());
+                hacerTraspaso(it, serie, c, f);
+            })
+            .setNegativeButton("CANCELAR", null).show();
+    }
+
+    private void hacerTraspaso(Almacen.Item it, String serie, String companero, String fecha) {
+        String codigo = it.codigo, nombre = it.nombre;
+        int quedan = almacen.gastar(codigo, serie);
+        String limpio = companero.replace(";", ",").replace("\n", " ");
+        try {
+            String linea = fecha + ";" + limpio + ";" + nombre.replace(";", ",") + ";" + codigo + ";" + (serie == null ? "" : serie) + "\n";
+            try (FileOutputStream o = new FileOutputStream(ficheroTraspasos(), true)) { o.write(linea.getBytes("UTF-8")); }
+        } catch (Throwable t) { android.util.Log.e("KULI_ORDENES", "Guardando traspaso", t); }
+        getSharedPreferences("ordenes", MODE_PRIVATE).edit().putString("ultCompanero", companero).apply();
+        pila("TRASPASO", limpio, codigo, nombre, serie == null ? "" : serie);
+        new AlertDialog.Builder(this).setTitle("✅ Traspasado a " + companero)
+            .setMessage(nombre + (serie == null ? "" : "\nSerie " + serie) + "\nCódigo " + codigo + "\nFecha " + fecha
+                + "\n\nYa no está en tu almacén (quedan " + quedan + ")."
+                + "\n\nRecuerda hacer también el traspaso en el sistema de la empresa.")
+            .setPositiveButton("OK", (d, w) -> mostrarAlmacen())
+            .setCancelable(false).show();
+    }
+
+    private ArrayList<String> leerTraspasos() {
+        ArrayList<String> ls = new ArrayList<>();
+        try {
+            File f = ficheroTraspasos();
+            if (!f.exists()) return ls;
+            String txt;
+            try (InputStream in = new java.io.FileInputStream(f)) { txt = new String(leerTodo(in), "UTF-8"); }
+            for (String l : txt.split("\n")) if (!l.trim().isEmpty()) ls.add(l);
+        } catch (Throwable t) { android.util.Log.e("KULI_ORDENES", "Leyendo traspasos", t); }
+        return ls;
+    }
+
+    private void quitarUltimoTraspaso() {
+        try {
+            ArrayList<String> ls = leerTraspasos();
+            if (ls.isEmpty()) return;
+            ls.remove(ls.size() - 1);
+            try (FileOutputStream o = new FileOutputStream(ficheroTraspasos())) {
+                o.write((ls.isEmpty() ? "" : android.text.TextUtils.join("\n", ls) + "\n").getBytes("UTF-8"));
+            }
+        } catch (Throwable t) { android.util.Log.e("KULI_ORDENES", "Quitando traspaso", t); }
+    }
+
+    private void verTraspasos() {
+        ArrayList<String> ls = leerTraspasos();
+        if (ls.isEmpty()) {
+            new AlertDialog.Builder(this).setTitle("📜 Traspasos")
+                .setMessage("Todavía no has traspasado material a ningún compañero.")
+                .setPositiveButton("OK", null).show();
+            return;
+        }
+        String[] filas = new String[ls.size()];
+        for (int i = 0; i < ls.size(); i++) {
+            String[] f = (ls.get(ls.size() - 1 - i) + ";;;;").split(";", -1); // el más reciente arriba
+            filas[i] = f[0] + " → " + f[1] + "\n" + f[2] + (f[4].isEmpty() ? "" : " · Serie " + f[4]) + "\nCódigo " + f[3];
+        }
+        new AlertDialog.Builder(this).setTitle("📜 Traspasos (" + ls.size() + ")")
+            .setItems(filas, null)
+            .setPositiveButton("CERRAR", null).show();
+    }
+
     private void opcionesDeMaterial(final Almacen.Item it) {
         new AlertDialog.Builder(this).setTitle(it.nombre + "  ×" + it.cantidad)
-            .setItems(new String[]{"➕ Sumar 1", "➖ Restar 1", "✎ Cambiar nombre", "⚠ Avisar cuando quede poco", "🗑 Quitar del almacén"}, (d, i) -> {
+            .setItems(new String[]{"➕ Sumar 1", "➖ Restar 1", "✎ Cambiar nombre", "⚠ Avisar cuando quede poco", "🔁 Traspasar a un compañero", "🗑 Quitar del almacén"}, (d, i) -> {
                 if (i == 0) { almacen.anadir(it.codigo, it.nombre, 1); mostrarAlmacen(); }
                 else if (i == 1) { almacen.gastar(it.codigo); mostrarAlmacen(); }
                 else if (i == 2) {
@@ -2209,6 +2370,8 @@ public class MainActivity extends Activity {
                             almacen.setMinimo(it.codigo, q);
                             mostrarAlmacen();
                         }).setNegativeButton("CANCELAR", null).show();
+                } else if (i == 4) {
+                    traspasoElegirSerie(it);
                 } else {
                     new AlertDialog.Builder(this).setTitle("¿Quitar «" + it.nombre + "» del almacén?")
                         .setPositiveButton("QUITAR", (d2, w) -> { almacen.quitar(it.codigo); mostrarAlmacen(); })
@@ -2883,7 +3046,8 @@ public class MainActivity extends Activity {
     private void deshacer() {
         if (acciones.isEmpty()) { aviso("No hay nada que deshacer"); return; }
         final String[] a = acciones.get(acciones.size() - 1);
-        String txt = a[0].equals("USA") ? "Devolver al almacén: " + a[3]
+        String txt = a[0].equals("TRASPASO") ? "Anular traspaso a " + a[1] + " (vuelve a tu almacén): " + a[3]
+            : a[0].equals("USA") ? "Devolver al almacén: " + a[3]
             : a[0].equals("BAJA") ? "Quitar del almacén (equipo retirado): " + a[3]
             : "Quitar del almacén: " + a[3];
         if (!a[4].isEmpty()) txt += "\n" + a[4];
@@ -2892,7 +3056,10 @@ public class MainActivity extends Activity {
             .setPositiveButton("DESHACER", (d, w) -> {
                 acciones.remove(acciones.size() - 1);
                 String raw = a[4].isEmpty() ? null : a[4];
-                if (a[0].equals("USA")) {
+                if (a[0].equals("TRASPASO")) {
+                    if (almacen.buscar(a[2]) == null) almacen.crear(a[2], a[3], raw); else almacen.sumar(a[2], raw);
+                    quitarUltimoTraspaso();
+                } else if (a[0].equals("USA")) {
                     if (almacen.buscar(a[2]) == null) almacen.crear(a[2], a[3], raw); else almacen.sumar(a[2], raw);
                     quitarUltimaLinea(a[1]);
                     quitarGasto(a[2], a[1]);
