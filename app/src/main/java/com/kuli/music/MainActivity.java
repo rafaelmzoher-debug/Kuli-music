@@ -159,6 +159,22 @@ public class MainActivity extends Activity {
         }
     }
 
+    // V359: bitácora de diagnóstico en Descargas/KULI_diagnostico.txt (para saber qué pasa con los cortes y el coche)
+    private static final java.util.concurrent.ExecutorService DIAG_EJ = java.util.concurrent.Executors.newSingleThreadExecutor();
+    static void diag(String texto) {
+        try {
+            final String linea = new java.text.SimpleDateFormat("dd HH:mm:ss.SSS", java.util.Locale.ROOT).format(new java.util.Date()) + "  " + texto + "\n";
+            DIAG_EJ.execute(() -> {
+                try {
+                    java.io.File f = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "KULI_diagnostico.txt");
+                    if (f.length() > 400000) f.delete();
+                    try (java.io.FileWriter w = new java.io.FileWriter(f, true)) { w.write(linea); }
+                } catch (Throwable ignorar) { }
+            });
+        } catch (Throwable ignorar) { }
+    }
+    private long ultimoFundido = 0;
+
     private static final int MEZCLA_MS = 3000, MEZCLA_DJ_MS = 6000;
     private int mezclaDur = 3000;
     private MediaPlayer mezclaAnterior = null;
@@ -172,7 +188,7 @@ public class MainActivity extends Activity {
             float vn = (float) Math.sin(t * Math.PI / 2), va = (float) Math.cos(t * Math.PI / 2);
             try { if (reproductor != null) reproductor.setVolume(vn, vn); } catch (Exception ignorar) { }
             try { if (mezclaAnterior != null) mezclaAnterior.setVolume(va, va); } catch (Exception ignorar) { }
-            if (t >= 1f) { cancelarMezcla(); prepararSiguiente(); return; } // V358: la siguiente se carga al terminar la mezcla
+            if (t >= 1f) { diag("MEZCLA termina"); cancelarMezcla(); prepararSiguiente(); return; } // V358: la siguiente se carga al terminar la mezcla
             ui.postDelayed(this, 80);
         }
     };
@@ -195,6 +211,7 @@ public class MainActivity extends Activity {
             MediaPlayer anterior = reproductor;
             MediaPlayer nuevo = siguienteReproductor;
             int idx = indicePreparado;
+            try { diag("MEZCLA empieza, quedan " + (anterior.getDuration() - anterior.getCurrentPosition()) + " ms"); } catch (Throwable ig) { }
             nuevo.setVolume(0f, 0f);
             nuevo.start();
             anterior.setOnCompletionListener(null);
@@ -222,6 +239,9 @@ public class MainActivity extends Activity {
     private boolean djActivo = false, fundidoArrancado = false, volumenTocado = false;
     private final Runnable fundido = new Runnable() {
         @Override public void run() {
+            long ahoraF = android.os.SystemClock.uptimeMillis();
+            if (ultimoFundido > 0 && ahoraF - ultimoFundido > 900 && ahoraF - ultimoFundido < 60000) diag("PANTALLA/HILO BLOQUEADO " + (ahoraF - ultimoFundido - 100) + " ms");
+            ultimoFundido = ahoraF;
             try {
                 if (reproductor != null && !esRadio && reproductor.isPlaying()) {
                     if ((djActivo || djLista()) && modoLista) {
@@ -230,6 +250,7 @@ public class MainActivity extends Activity {
                             if (dur > 12000 && resto <= ((djLista() || djActivo) ? MEZCLA_DJ_MS : MEZCLA_MS) + 400) {
                                 if (siguienteReproductor != null && indicePreparado >= 0) iniciarMezcla();
                                 else if (resto < 2000) {
+                                    if (!volumenTocado) diag("SIN SIGUIENTE LISTA a " + resto + " ms del final (se corta el sonido)");
                                     float v = Math.max(0f, resto / 2000f);
                                     reproductor.setVolume(v, v);
                                     volumenTocado = true;
@@ -1399,6 +1420,7 @@ public class MainActivity extends Activity {
                 focoReq = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(aa)
                     .setOnAudioFocusChangeListener(cambio -> {
+                        diag("FOCO de audio: " + cambio);
                         try {
                             if (cambio == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT || cambio == android.media.AudioManager.AUDIOFOCUS_LOSS) {
                                 if (reproductor != null && reproductor.isPlaying()) {
@@ -1426,6 +1448,7 @@ public class MainActivity extends Activity {
             getApplicationContext().registerReceiver(new android.content.BroadcastReceiver() {
                 @Override public void onReceive(Context c, Intent i) {
                     MainActivity m = instancia;
+                    diag("BECOMING_NOISY (se desconecta el audio)");
                     if (m == null) return;
                     try {
                         if (m.reproductor != null && m.reproductor.isPlaying()) {
@@ -1441,6 +1464,7 @@ public class MainActivity extends Activity {
     }
     // V357: «play» o «pausa» del coche: sólo actúa si hace falta (antes era un interruptor y al conectar pausaba la música).
     void ordenarPlayPause(boolean quierePlay) {
+        diag("ORDEN del coche/notificación: play=" + quierePlay);
         try {
             boolean suena = reproductor != null && reproductor.isPlaying();
             if (!quierePlay && suena) pausadoDesdeMs = System.currentTimeMillis();
@@ -1467,6 +1491,8 @@ public class MainActivity extends Activity {
             try { mp.setAudioSessionId(sesionAudio()); } catch (Exception ignored) { }
             mp.setWakeMode(getApplicationContext(), PowerManager.PARTIAL_WAKE_LOCK);
             mp.setDataSource(this, uri);
+            mp.setOnErrorListener((pl, que, extra) -> { diag("ERROR MediaPlayer " + que + "/" + extra); return false; });
+            mp.setOnInfoListener((pl, que, extra) -> { if (que == 701 || que == 703 || que == 800 || que == 801) diag("AVISO MediaPlayer " + que); return false; });
             mp.prepare();
             if (ecualizador == null || refuerzo == null) aplicarEcualizador(); // V358: no retocar el ecualizador en plena mezcla
             return mp;
@@ -2189,6 +2215,7 @@ public class MainActivity extends Activity {
     }
 
     private void alTerminar() {
+        diag("alTerminar, siguiente lista=" + (siguienteReproductor != null));
         if (!modoLista || listaFavoritas.isEmpty()) {
             estado.setText("✓ REPRODUCCIÓN TERMINADA");
             detenerServicio();
@@ -4799,6 +4826,7 @@ public class MainActivity extends Activity {
     void anteriorDesdeNotificacion() { saltarGeneral(-1); }
     // Siguiente / anterior desde el coche, la notificacion o el movil: funciona en DJ, albumes y cualquier lista.
     void saltarGeneral(int d) {
+        diag("saltarGeneral " + d);
         if ((modoDjActivo && colaDj != null && !colaDj.isEmpty()) || (modoLista && !listaFavoritas.isEmpty())) { saltar(d); return; }
         try {
             if (uriActual != null && "file".equals(uriActual.getScheme()) && uriActual.getPath() != null) {
@@ -5054,6 +5082,7 @@ public class MainActivity extends Activity {
 
     private void reproducirConFundidoDj(java.io.File f) {
         detenerMezclaDj();
+        diag("DJ reproduce: " + f.getName());
         registrarEscuchada(Uri.fromFile(f).toString());
         if (btnDjRef != null && modoDjActivo) {
             String estNow = estiloDj(f);

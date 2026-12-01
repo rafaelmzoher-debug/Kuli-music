@@ -59,11 +59,11 @@ public class AutoService extends MediaBrowserService {
 
         sesion = new MediaSession(this, "KULI");
         sesion.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { if (delMovil(0)) return; reanudar(); }
-            @Override public void onPause() { if (delMovil(0)) return; pausar(); }
-            @Override public void onStop() { if (delMovil(0)) return; pausar(); }
-            @Override public void onSkipToNext() { if (delMovil(1)) return; saltar(1); }
-            @Override public void onSkipToPrevious() { if (delMovil(-1)) return; saltar(-1); }
+            @Override public void onPlay() { MainActivity.diag("AUTO sesión onPlay"); if (delMovil(0)) return; reanudar(); }
+            @Override public void onPause() { MainActivity.diag("AUTO sesión onPause"); if (delMovil(0)) return; pausar(); }
+            @Override public void onStop() { MainActivity.diag("AUTO sesión onStop"); if (delMovil(0)) return; pausar(); }
+            @Override public void onSkipToNext() { MainActivity.diag("AUTO sesión siguiente"); if (delMovil(1)) return; saltar(1); }
+            @Override public void onSkipToPrevious() { MainActivity.diag("AUTO sesión anterior"); if (delMovil(-1)) return; saltar(-1); }
             @Override public void onPlayFromMediaId(String id, Bundle extras) {
                 if (id.startsWith("http")) {
                     modoFav = false;
@@ -353,6 +353,7 @@ public class AutoService extends MediaBrowserService {
     }
 
     private void espejarMovil(String titulo, String artista, boolean suena) {
+        MainActivity.diag("AUTO espejo: " + titulo + " suena=" + suena);
         try {
             if (mp != null) liberar();
             espejo = true;
@@ -375,6 +376,9 @@ public class AutoService extends MediaBrowserService {
 
     // Si la app empieza a sonar en el móvil, la radio del coche se calla.
     void pararPorApp() {
+        // V359: si no hay radio sonando aquí, no hay nada que parar. Antes se ponía el coche en «pausa» en cada cambio de canción.
+        if (mp == null) { MainActivity.diag("AUTO pararPorApp ignorado (sin radio)"); return; }
+        MainActivity.diag("AUTO pararPorApp: se para la radio del coche");
         liberar();
         poner(urlActual == null ? PlaybackState.STATE_NONE : PlaybackState.STATE_PAUSED);
         stopForeground(true);

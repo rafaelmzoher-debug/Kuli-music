@@ -25,11 +25,11 @@ public class KuliPlaybackService extends Service {
         mediaSession = new MediaSession(this, "KuliMusicSession");
         mediaSession.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
         mediaSession.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { enviarPlayPause(true); }
-            @Override public void onPause() { enviarPlayPause(false); }
-            @Override public void onSkipToNext() { enviarAccion(ACTION_NEXT); }
-            @Override public void onSkipToPrevious() { enviarAccion(ACTION_PREV); }
-            @Override public void onStop() { enviarAccion(ACTION_TOGGLE); }
+            @Override public void onPlay() { MainActivity.diag("SESION onPlay"); enviarPlayPause(true); }
+            @Override public void onPause() { MainActivity.diag("SESION onPause"); enviarPlayPause(false); }
+            @Override public void onSkipToNext() { MainActivity.diag("SESION siguiente"); enviarAccion(ACTION_NEXT); }
+            @Override public void onSkipToPrevious() { MainActivity.diag("SESION anterior"); enviarAccion(ACTION_PREV); }
+            @Override public void onStop() { MainActivity.diag("SESION stop"); enviarAccion(ACTION_TOGGLE); }
         });
         mediaSession.setActive(true);
     }
@@ -75,6 +75,7 @@ public class KuliPlaybackService extends Service {
 
     private void actualizarSesionCoche(String titulo, String artista, Bitmap art, boolean sonando) {
         if (mediaSession == null) return;
+        MainActivity.diag("SESION coche: " + titulo + " sonando=" + sonando);
         mediaSession.setActive(true);
         MediaMetadata.Builder mb = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, titulo)
