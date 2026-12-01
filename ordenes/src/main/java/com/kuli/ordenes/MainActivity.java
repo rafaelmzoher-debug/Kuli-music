@@ -1877,7 +1877,7 @@ public class MainActivity extends Activity {
             if (ca != cb) return Integer.compare(ca, cb);
             return a[0].compareTo(b[0]);
         });
-        total.setText(filas.size() + " unidades · agrupadas por equipo");
+        total.setText(filas.size() + " unidades · agrupadas por equipo · mantén pulsada una con serie para ver su ▦ Matrix");
         Button btnVerRep = boton("📋 Pendiente de reponer por almacén", false);
         btnVerRep.setOnClickListener(v -> verPendienteReponer());
         p.addView(btnVerRep, margen(-1, -2, 6));
@@ -1885,6 +1885,9 @@ public class MainActivity extends Activity {
         Button btnVerAv = boton("🛠️ Averiados retirados (devolver a almacén)" + (avI[0] > 0 ? " · " + avI[0] : ""), false);
         btnVerAv.setOnClickListener(v -> verEquiposAveriados());
         p.addView(btnVerAv, margen(-1, -2, 6));
+        Button btnMatrixNuevo = boton("▦ Crear Matrix de un código", false);
+        btnMatrixNuevo.setOnClickListener(v -> pedirTextoMatrix());
+        p.addView(btnMatrixNuevo, margen(-1, -2, 6));
         Button btnLimpiar = boton("🧹 Limpiar móvil (APKs y carpetas vacías)", false);
         btnLimpiar.setOnClickListener(v -> analizarYLimpiarMovil());
         p.addView(btnLimpiar, margen(-1, -2, 6));
@@ -1945,6 +1948,12 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Cancelar", null)
                 .show();
         });
+        lista.setOnItemLongClickListener((av, view, pos, id) -> {
+            String[] f = filas.get(pos);
+            if (f[2].isEmpty()) { aviso("Esta unidad no tiene número de serie guardado"); return true; }
+            mostrarMatrix(f[1], f[2]);
+            return true;
+        });
         p.addView(lista, new LinearLayout.LayoutParams(-1, 0, 1f));
         buscar.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
@@ -1952,11 +1961,75 @@ public class MainActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {
                 filas.clear();
                 filas.addAll(filasExistencias(s.toString()));
-                total.setText(filas.size() + " unidades · la más antigua arriba");
+                total.setText(filas.size() + " unidades · la más antigua arriba · mantén pulsada una con serie para ver su ▦ Matrix");
                 adaptador.notifyDataSetChanged();
             }
         });
         contenido.addView(p, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    // V250: genera el código Data Matrix de un texto (como el de las etiquetas de Movistar) para escanearlo desde la pantalla.
+    private android.graphics.Bitmap crearMatrix(String texto, int px) throws Exception {
+        com.google.zxing.common.BitMatrix m = new com.google.zxing.datamatrix.DataMatrixWriter()
+            .encode(texto, com.google.zxing.BarcodeFormat.DATA_MATRIX, px, px);
+        int w = m.getWidth(), h = m.getHeight();
+        int[] pix = new int[w * h];
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) pix[y * w + x] = m.get(x, y) ? Color.BLACK : Color.WHITE;
+        android.graphics.Bitmap bm = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+        bm.setPixels(pix, 0, w, 0, 0, w, h);
+        return bm;
+    }
+
+    private void mostrarMatrix(String titulo, String texto) {
+        try {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            int px = Math.min(dm.widthPixels - dp(48), dp(420));
+            android.graphics.Bitmap bm = crearMatrix(texto, px);
+            LinearLayout caja = new LinearLayout(this);
+            caja.setOrientation(LinearLayout.VERTICAL);
+            caja.setBackgroundColor(Color.WHITE);
+            caja.setPadding(dp(20), dp(20), dp(20), dp(12));
+            android.widget.ImageView iv = new android.widget.ImageView(this);
+            iv.setImageBitmap(bm);
+            iv.setBackgroundColor(Color.WHITE);
+            iv.setPadding(dp(14), dp(14), dp(14), dp(14));
+            caja.addView(iv, new LinearLayout.LayoutParams(-1, -2));
+            TextView tx = new TextView(this);
+            tx.setText(texto);
+            tx.setTextColor(Color.BLACK);
+            tx.setTextSize(15);
+            tx.setGravity(Gravity.CENTER);
+            caja.addView(tx, new LinearLayout.LayoutParams(-1, -2));
+            TextView ayuda = new TextView(this);
+            ayuda.setText("Acerca el escáner de la app de Movistar a la pantalla. Brillo al máximo.");
+            ayuda.setTextColor(Color.rgb(90, 90, 90));
+            ayuda.setTextSize(12);
+            ayuda.setGravity(Gravity.CENTER);
+            caja.addView(ayuda, new LinearLayout.LayoutParams(-1, -2));
+            AlertDialog d = new AlertDialog.Builder(this).setTitle("▦ " + titulo).setView(caja)
+                .setPositiveButton("CERRAR", null).create();
+            d.show();
+            try {
+                android.view.WindowManager.LayoutParams lp = d.getWindow().getAttributes();
+                lp.screenBrightness = 1f;
+                d.getWindow().setAttributes(lp);
+            } catch (Throwable ignorar) { }
+        } catch (Throwable t) {
+            aviso("No se pudo generar el código Matrix");
+        }
+    }
+
+    private void pedirTextoMatrix() {
+        final EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setHint("Nº de serie o código");
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        new AlertDialog.Builder(this).setTitle("▦ Crear Matrix").setView(e)
+            .setPositiveButton("CREAR", (d, w) -> {
+                String v = e.getText().toString().trim();
+                if (!v.isEmpty()) mostrarMatrix("Matrix", v);
+            })
+            .setNegativeButton("CANCELAR", null).show();
     }
 
     private void mostrarAlmacen() {
