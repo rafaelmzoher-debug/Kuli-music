@@ -1,0 +1,24 @@
+name: Compilar Kuli Studio IA APK
+on:
+  push:
+    paths:
+      - 'studio/**'
+      - '.github/workflows/compilar_studio.yml'
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: studio
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - run: chmod +x gradlew && ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kuli-studio-ia-apk
+          path: studio/app/build/outputs/apk/debug/app-debug.apk
