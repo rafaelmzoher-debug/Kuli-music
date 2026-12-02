@@ -73,8 +73,15 @@ public class KuliPlaybackService extends Service {
         return START_STICKY;
     }
 
+    private String ultimaSesion = "";
+    private long ultimaSesionMs = 0;
     private void actualizarSesionCoche(String titulo, String artista, Bitmap art, boolean sonando) {
         if (mediaSession == null) return;
+        // V360: si es exactamente lo mismo que ya se envió hace nada, no se vuelve a mandar (el coche se saturaba con 3 avisos iguales)
+        String claveSes = titulo + "|" + artista + "|" + sonando + "|" + (art != null);
+        long ahoraSes = android.os.SystemClock.uptimeMillis();
+        if (claveSes.equals(ultimaSesion) && ahoraSes - ultimaSesionMs < 1500) return;
+        ultimaSesion = claveSes; ultimaSesionMs = ahoraSes;
         MainActivity.diag("SESION coche: " + titulo + " sonando=" + sonando);
         mediaSession.setActive(true);
         MediaMetadata.Builder mb = new MediaMetadata.Builder()

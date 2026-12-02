@@ -59,9 +59,10 @@ public class AutoService extends MediaBrowserService {
 
         sesion = new MediaSession(this, "KULI");
         sesion.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { MainActivity.diag("AUTO sesión onPlay"); if (delMovil(0)) return; reanudar(); }
-            @Override public void onPause() { MainActivity.diag("AUTO sesión onPause"); if (delMovil(0)) return; pausar(); }
-            @Override public void onStop() { MainActivity.diag("AUTO sesión onStop"); if (delMovil(0)) return; pausar(); }
+            // V360: el coche manda «play» o «pausa» concretos, NO un interruptor. Antes se invertía el estado y la música se cortaba o sonaba sola.
+            @Override public void onPlay() { MainActivity.diag("AUTO sesión onPlay"); if (delMovilPP(true)) return; reanudar(); }
+            @Override public void onPause() { MainActivity.diag("AUTO sesión onPause"); if (delMovilPP(false)) return; pausar(); }
+            @Override public void onStop() { MainActivity.diag("AUTO sesión onStop"); if (delMovilPP(false)) return; pausar(); }
             @Override public void onSkipToNext() { MainActivity.diag("AUTO sesión siguiente"); if (delMovil(1)) return; saltar(1); }
             @Override public void onSkipToPrevious() { MainActivity.diag("AUTO sesión anterior"); if (delMovil(-1)) return; saltar(-1); }
             @Override public void onPlayFromMediaId(String id, Bundle extras) {
@@ -365,6 +366,13 @@ public class AutoService extends MediaBrowserService {
             poner(suena ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED);
             sesion.setActive(true);
         } catch (Throwable ignorar) { }
+    }
+
+    private boolean delMovilPP(boolean play) {
+        MainActivity m = MainActivity.instancia;
+        if (!espejo || m == null) return false;
+        m.ordenarPlayPause(play);
+        return true;
     }
 
     private boolean delMovil(int accion) {
