@@ -53,14 +53,15 @@ final class AlbaranPdf {
         LinkedHashMap<String, ArrayList<String>> mat = new LinkedHashMap<>();
 
         String[] ls = t.split("\\r?\\n");
+        boolean hayEntregas = false, hayDevol = false;
         int modo = 0; // 1 entregas · 2 desmontes · 3 serializable · 4 detalle · 5 devoluciones
         for (int i = 0; i < ls.length; i++) {
             String l = ls[i].trim();
             if (l.isEmpty()) continue;
             String low = l.toLowerCase(java.util.Locale.ROOT);
-            if (low.startsWith("resumen de entregas")) { modo = 1; continue; }
+            if (low.startsWith("resumen de entregas")) { modo = 1; hayEntregas = true; continue; }
             if (low.startsWith("resumen desmontes")) { modo = 2; continue; }
-            if (low.startsWith("resumen devoluciones")) { modo = 5; continue; }
+            if (low.startsWith("resumen devoluciones")) { modo = 5; hayDevol = true; continue; }
             if (low.startsWith("resumen material serializable")) { modo = 3; continue; }
             if (low.startsWith("detalle de materiales")) { modo = 4; continue; }
             Matcher x;
@@ -71,7 +72,6 @@ final class AlbaranPdf {
                 if (a == null) ent.put(x.group(1), new String[]{limpio(x.group(2)), String.valueOf(q)});
                 else a[1] = String.valueOf(Integer.parseInt(a[1]) + q);
             } else if (modo == 5 && (x = DEV.matcher(l)).matches()) {
-                if (ignorado(x.group(2))) continue;
                 int q = Math.abs(Integer.parseInt(x.group(3)));
                 String[] a = dev.get(x.group(1));
                 if (a == null) dev.put(x.group(1), new String[]{limpio(x.group(2)), String.valueOf(q)});
@@ -101,7 +101,7 @@ final class AlbaranPdf {
         b.append("ALBARAN;").append(r.id.isEmpty() ? "PDF-" + System.currentTimeMillis() : r.id).append('\n');
         if (!r.fecha.isEmpty()) b.append("FECHA;").append(r.fecha).append('\n');
         // V251: si el albarán solo trae devoluciones (no entregas), los números de serie SALEN del almacén
-        final boolean soloDevolucion = ent.isEmpty() && !dev.isEmpty();
+        final boolean soloDevolucion = hayDevol && !hayEntregas;
         if (soloDevolucion) {
             for (String[] s : ser) { b.append("G;").append(s[2]).append('\n'); r.devoluciones++; }
             ser.clear();
@@ -112,6 +112,7 @@ final class AlbaranPdf {
             for (String[] s : ser) if (s[0].equals(e.getKey())) { tieneSerie = true; break; }
             if (tieneSerie) continue;
             if (soloDevolucion && conSerie.contains(e.getKey())) continue; // ya restado por serie
+            if (ignorado(e.getValue()[0])) continue;
             b.append("GC;").append(e.getKey()).append(';').append(e.getValue()[1]).append('\n');
             r.devoluciones += Integer.parseInt(e.getValue()[1]);
         }
@@ -136,10 +137,12 @@ final class AlbaranPdf {
         return r;
     }
 
-    // V251: cintillos, latiguillos, rosetas y etiquetas no entran en el almacén
+    // V252: solo entra en el almacén lo que lleva número de serie (equipos y acometidas) y las acometidas sin serie.
+    // Bridas, rosetas, etiquetas, cordones, latiguillos, HDMI… no se cuentan.
     static boolean ignorado(String nombre) {
         String n = nombre.toLowerCase(java.util.Locale.ROOT);
-        return n.contains("cintillo") || n.contains("latiguillo") || n.contains("roseta") || n.startsWith("etiq");
+        if (n.startsWith("etiq") || n.contains("datamatrix")) return true;
+        return !n.contains("acom");
     }
 
     private static String limpio(String s) { return s.replace(";", ",").replaceAll("\\s+", " ").trim(); }
