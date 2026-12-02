@@ -14,12 +14,13 @@ final class AlbaranPdf {
         String id = "", fecha = "";
         String texto = "";        // formato del almacén (ALBARAN; S; C)
         String trabajos = "";     // trabajo | dirección | material
-        int series, cantidades;
+        int series, cantidades, devoluciones; // V251: devoluciones = unidades que se restan del almacén
         java.util.LinkedHashMap<String, Integer> entregado = new java.util.LinkedHashMap<>(); // código -> unidades que llegan
         java.util.HashMap<String, String> nombres = new java.util.HashMap<>();
     }
 
     private static final Pattern ENT = Pattern.compile("^(\\d{8})\\s*-\\s*(.+?)\\s+(\\d+)\\s+UD\\b.*$");
+    private static final Pattern DEV = Pattern.compile("^(\\d{8})\\s*-\\s*(.+?)\\s+(-?\\d+)\\s+UD\\b.*$");
     private static final Pattern SER = Pattern.compile("^(\\d{8})\\s*-\\s*(.+?)\\s+([0-9A-Za-z/]*[0-9][0-9A-Za-z/]{7,19})\\s*$");
     private static final Pattern DET = Pattern.compile(
         "^(\\d{8})\\s*-\\s*(.+?)\\s+[AB]\\s+\\d+\\s+UD\\s+(\\d{4}/\\d{7}/\\d{7})\\s+\\d{2}/\\d{2}/\\d{2}\\s+\\d+\\s+\\d+\\s+(.+)$");
@@ -47,17 +48,19 @@ final class AlbaranPdf {
         ArrayList<String[]> ser = new ArrayList<>();               // código, nombre, serie
         LinkedHashMap<String, String[]> ent = new LinkedHashMap<>(); // código -> {nombre, cantidad}
         java.util.HashSet<String> conSerie = new java.util.HashSet<>();
+        LinkedHashMap<String, String[]> dev = new LinkedHashMap<>(); // V251: devoluciones sin serie · código -> {nombre, cantidad}
         LinkedHashMap<String, String> dir = new LinkedHashMap<>();
         LinkedHashMap<String, ArrayList<String>> mat = new LinkedHashMap<>();
 
         String[] ls = t.split("\\r?\\n");
-        int modo = 0; // 1 entregas · 2 desmontes · 3 serializable · 4 detalle
+        int modo = 0; // 1 entregas · 2 desmontes · 3 serializable · 4 detalle · 5 devoluciones
         for (int i = 0; i < ls.length; i++) {
             String l = ls[i].trim();
             if (l.isEmpty()) continue;
             String low = l.toLowerCase(java.util.Locale.ROOT);
             if (low.startsWith("resumen de entregas")) { modo = 1; continue; }
             if (low.startsWith("resumen desmontes")) { modo = 2; continue; }
+            if (low.startsWith("resumen devoluciones")) { modo = 5; continue; }
             if (low.startsWith("resumen material serializable")) { modo = 3; continue; }
             if (low.startsWith("detalle de materiales")) { modo = 4; continue; }
             Matcher x;
@@ -65,6 +68,11 @@ final class AlbaranPdf {
                 String[] a = ent.get(x.group(1));
                 int q = Integer.parseInt(x.group(3));
                 if (a == null) ent.put(x.group(1), new String[]{limpio(x.group(2)), String.valueOf(q)});
+                else a[1] = String.valueOf(Integer.parseInt(a[1]) + q);
+            } else if (modo == 5 && (x = DEV.matcher(l)).matches()) {
+                int q = Math.abs(Integer.parseInt(x.group(3)));
+                String[] a = dev.get(x.group(1));
+                if (a == null) dev.put(x.group(1), new String[]{limpio(x.group(2)), String.valueOf(q)});
                 else a[1] = String.valueOf(Integer.parseInt(a[1]) + q);
             } else if (modo == 3 && (x = SER.matcher(l)).matches()) {
                 ser.add(new String[]{x.group(1), limpio(x.group(2)), x.group(3).toUpperCase(java.util.Locale.ROOT)});
@@ -90,7 +98,21 @@ final class AlbaranPdf {
         StringBuilder b = new StringBuilder();
         b.append("ALBARAN;").append(r.id.isEmpty() ? "PDF-" + System.currentTimeMillis() : r.id).append('\n');
         if (!r.fecha.isEmpty()) b.append("FECHA;").append(r.fecha).append('\n');
+        // V251: si el albarán solo trae devoluciones (no entregas), los números de serie SALEN del almacén
+        final boolean soloDevolucion = ent.isEmpty() && !dev.isEmpty();
+        if (soloDevolucion) {
+            for (String[] s : ser) { b.append("G;").append(s[2]).append('\n'); r.devoluciones++; }
+            ser.clear();
+        }
         for (String[] s : ser) { b.append("S;").append(s[0]).append(';').append(s[1]).append(';').append(s[2]).append('\n'); r.series++; }
+        for (java.util.Map.Entry<String, String[]> e : dev.entrySet()) {
+            boolean tieneSerie = false;
+            for (String[] s : ser) if (s[0].equals(e.getKey())) { tieneSerie = true; break; }
+            if (tieneSerie) continue;
+            if (soloDevolucion && conSerie.contains(e.getKey())) continue; // ya restado por serie
+            b.append("GC;").append(e.getKey()).append(';').append(e.getValue()[1]).append('\n');
+            r.devoluciones += Integer.parseInt(e.getValue()[1]);
+        }
         for (java.util.Map.Entry<String, String[]> e : ent.entrySet()) {
             if (conSerie.contains(e.getKey())) continue;
             b.append("C;").append(e.getKey()).append(';').append(e.getValue()[0]).append(';').append(e.getValue()[1]).append('\n');
