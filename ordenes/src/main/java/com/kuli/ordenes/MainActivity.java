@@ -644,7 +644,7 @@ public class MainActivity extends Activity {
             }
             if (cambios == 0) sb.append("Ninguno.\n");
             sb.append("\nAlmacén: ").append(totalAntes).append(" → ").append(almacen.total()).append(" unidades");
-            if (pdf != null) sb.append(comprobarReposicion(pdf));
+            if (pdf != null && !pdf.entregado.isEmpty()) sb.append(comprobarReposicion(pdf)); // V251: una devolución no es una reposición
             aviso("✓ " + r);
             apuntarHistorial(f, totalAntes, almacen.total(), pdf != null);
             marcarAlbCargado(datoDe(f, "ALBARAN"));
@@ -710,7 +710,7 @@ public class MainActivity extends Activity {
                 byte[] datos;
                 try { datos = leerTodo(in); } finally { in.close(); }
                 final AlbaranPdf.Resultado r = AlbaranPdf.leer(datos);
-                if (r.series + r.cantidades == 0) {
+                if (r.series + r.cantidades + r.devoluciones == 0) {
                     runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("No he encontrado material")
                         .setMessage("No he podido leer materiales en ese PDF. Mándame una captura del PDF y lo miro.")
                         .setPositiveButton("OK", null).show());
