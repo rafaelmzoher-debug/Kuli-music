@@ -6,7 +6,5 @@ include(":fotos")
 include(":familia")
 include(":ordenes")
 
-include(":arcade")
 
-include(":mapas")
 include(":boveda")
