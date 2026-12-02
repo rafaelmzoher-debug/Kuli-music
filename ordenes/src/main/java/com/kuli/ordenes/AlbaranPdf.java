@@ -65,11 +65,13 @@ final class AlbaranPdf {
             if (low.startsWith("detalle de materiales")) { modo = 4; continue; }
             Matcher x;
             if (modo == 1 && (x = ENT.matcher(l)).matches()) {
+                if (ignorado(x.group(2))) continue; // V251: material pequeño que no se cuenta en el almacén
                 String[] a = ent.get(x.group(1));
                 int q = Integer.parseInt(x.group(3));
                 if (a == null) ent.put(x.group(1), new String[]{limpio(x.group(2)), String.valueOf(q)});
                 else a[1] = String.valueOf(Integer.parseInt(a[1]) + q);
             } else if (modo == 5 && (x = DEV.matcher(l)).matches()) {
+                if (ignorado(x.group(2))) continue;
                 int q = Math.abs(Integer.parseInt(x.group(3)));
                 String[] a = dev.get(x.group(1));
                 if (a == null) dev.put(x.group(1), new String[]{limpio(x.group(2)), String.valueOf(q)});
@@ -132,6 +134,12 @@ final class AlbaranPdf {
               .append(android.text.TextUtils.join(", ", mat.get(e.getKey()))).append('\n');
         r.trabajos = tr.toString();
         return r;
+    }
+
+    // V251: cintillos, latiguillos, rosetas y etiquetas no entran en el almacén
+    static boolean ignorado(String nombre) {
+        String n = nombre.toLowerCase(java.util.Locale.ROOT);
+        return n.contains("cintillo") || n.contains("latiguillo") || n.contains("roseta") || n.startsWith("etiq");
     }
 
     private static String limpio(String s) { return s.replace(";", ",").replaceAll("\\s+", " ").trim(); }
