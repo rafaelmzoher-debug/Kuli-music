@@ -37,8 +37,6 @@ jobs:
             ordenes/build/outputs/apk/debug/ordenes-debug.apk
             boveda/build/outputs/apk/debug/boveda-debug.apk
             familia/build/outputs/apk/debug/familia-debug.apk
-            arcade/build/outputs/apk/debug/arcade-debug.apk
-            mapas/build/outputs/apk/debug/mapas-debug.apk
 
       - name: Publicar APK como descarga directa
         uses: softprops/action-gh-release@v2
@@ -51,6 +49,4 @@ jobs:
             ordenes/build/outputs/apk/debug/ordenes-debug.apk
             boveda/build/outputs/apk/debug/boveda-debug.apk
             familia/build/outputs/apk/debug/familia-debug.apk
-            arcade/build/outputs/apk/debug/arcade-debug.apk
-            mapas/build/outputs/apk/debug/mapas-debug.apk
           make_latest: true
