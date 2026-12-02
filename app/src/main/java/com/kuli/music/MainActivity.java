@@ -958,6 +958,18 @@ public class MainActivity extends Activity {
         return (e == null || e.isEmpty()) ? "Sin clasificar" : e;
     }
 
+    private void recogerAudiosRec(java.io.File dir, java.util.ArrayList<java.io.File> out, int prof) {
+        try {
+            java.io.File[] hijos = dir == null ? null : dir.listFiles();
+            if (hijos == null || prof > 3) return;
+            for (java.io.File f : hijos) {
+                String nm = f.getName().toLowerCase();
+                if (f.isDirectory()) recogerAudiosRec(f, out, prof + 1);
+                else if (f.length() > 30000 && (nm.endsWith(".mp3") || nm.endsWith(".m4a")) && !out.contains(f)) out.add(f);
+            }
+        } catch (Throwable ignorar) { }
+    }
+
     private void autoOrganizarAlbumesDescargados(boolean avisarSiNada) {
         try {
             java.io.File dl = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
@@ -981,6 +993,8 @@ public class MainActivity extends Activity {
                     }
                 }
             }
+            // V361: la carpeta Música/Spotify (y sus subcarpetas) también se organiza y se sube al NAS, igual que Prism
+            recogerAudiosRec(new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Spotify"), cand, 0);
             if (cand.isEmpty()) return;
 
             class InfoPista {
