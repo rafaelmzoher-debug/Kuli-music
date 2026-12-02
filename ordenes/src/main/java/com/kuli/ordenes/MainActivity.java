@@ -1672,7 +1672,7 @@ public class MainActivity extends Activity {
         lay.setOrientation(LinearLayout.VERTICAL);
         lay.setPadding(dp(18), dp(12), dp(18), dp(8));
 
-        final EditText edOrd = campo("Nº Orden (WK... o nº empresa)", InputType.TYPE_CLASS_TEXT);
+        final EditText edOrd = campo("Nº Orden (WK, WO... o nº empresa)", InputType.TYPE_CLASS_TEXT);
         if (ordenInicial != null && !ordenInicial.isEmpty()) edOrd.setText(ordenInicial);
         lay.addView(edOrd);
 
@@ -2469,14 +2469,14 @@ public class MainActivity extends Activity {
     private void revisarOrden(String t, TextView hint) {
         t = t.trim().toUpperCase(Locale.ROOT);
         if (t.isEmpty()) { hint.setText(""); return; }
-        if (t.matches("WK\\d{12}")) {
-            hint.setText("✓ Formato correcto (Orden WK)");
+        if (t.matches("(WK|WO)\\d{12}")) { // V252: también órdenes WO...
+            hint.setText("✓ Formato correcto (Orden " + t.substring(0, 2) + ")");
             hint.setTextColor(Color.rgb(120, 200, 140));
         } else if (t.matches("\\d{5,12}")) {
             hint.setText("✓ Formato correcto (Orden empresa)");
             hint.setTextColor(Color.rgb(120, 200, 140));
         } else {
-            hint.setText("⚠ Introduce WK + 12 cifras o nº de orden de empresa (5-12 cifras).");
+            hint.setText("⚠ Introduce WK o WO + 12 cifras, o nº de orden de empresa (5-12 cifras).");
             hint.setTextColor(Color.rgb(255, 130, 110));
         }
     }
@@ -3861,7 +3861,7 @@ public class MainActivity extends Activity {
         if (hijos == null) return;
         for (File h : hijos) {
             if (!h.isDirectory()) continue;
-            if (h.getName().toUpperCase(Locale.ROOT).startsWith("WK")) out.add(h);
+            if (h.getName().toUpperCase(Locale.ROOT).startsWith("WK") || h.getName().toUpperCase(Locale.ROOT).startsWith("WO")) out.add(h);
             else buscarCarpetasWk(h, nivel + 1, out);
         }
     }
