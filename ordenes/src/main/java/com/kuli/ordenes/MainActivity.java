@@ -259,7 +259,33 @@ public class MainActivity extends Activity {
     // V234: copia espejo de cada foto en la Galería (Pictures/KULI Respaldo/). Si borras «Almacen de Rafa»,
     // las fotos siguen ahí y se recuperan solas; además la papelera de la Galería las guarda 30 días.
     private File espejoRaiz() {
-        return new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "KULI Respaldo");
+        return new File(raiz, ".espejo_galeria"); // V253: todo dentro de «Almacen de Rafa» (carpeta oculta), ya no hay «KULI Respaldo» en Imágenes
+    }
+
+    // V253: pasa las fotos de la vieja carpeta Imágenes/KULI Respaldo a la oculta dentro de «Almacen de Rafa»
+    private void migrarEspejoViejo() {
+        try {
+            File viejo = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "KULI Respaldo");
+            File nuevo = espejoRaiz();
+            nuevo.mkdirs();
+            new File(nuevo, ".nomedia").createNewFile();
+            File[] fs = viejo.listFiles();
+            if (fs == null) return;
+            ArrayList<String> rutas = new ArrayList<>();
+            boolean todo = true;
+            for (File f : fs) {
+                if (!f.isFile()) { todo = false; continue; }
+                File d = new File(nuevo, f.getName());
+                rutas.add(f.getAbsolutePath());
+                if (d.exists()) { f.delete(); continue; }
+                if (!f.renameTo(d)) {
+                    copiarArchivo(f, d);
+                    if (d.length() == f.length()) f.delete(); else todo = false;
+                }
+            }
+            if (!rutas.isEmpty()) MediaScannerConnection.scanFile(this, rutas.toArray(new String[0]), null, null);
+            if (todo) viejo.delete(); // solo se borra si ha quedado vacía
+        } catch (Throwable t) { android.util.Log.e("KULI_ORDENES", "Migrar espejo", t); }
     }
 
     // V236: una sola carpeta en la Galería (nada de un álbum por orden). El nombre lleva la orden: <orden>__<foto>.jpg
@@ -337,7 +363,8 @@ public class MainActivity extends Activity {
                         if (!orig.exists()) { copiarArchivo(b, orig); restauradas++; }
                     }
                 }
-                File er = espejoRaiz(); // V236: carpeta única de la Galería
+                migrarEspejoViejo(); // V253
+                File er = espejoRaiz(); // V236
                 File[] eitems = er.listFiles();
                 ArrayList<String> rutasEsp = new ArrayList<>();
                 if (eitems != null) for (File it : eitems) {
