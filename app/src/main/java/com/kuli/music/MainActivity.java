@@ -4998,6 +4998,8 @@ public class MainActivity extends Activity {
         recolectarMp3Directo(base, todas);
         java.io.File flowDir = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Flow");
         if (flowDir.exists()) recolectarMp3Directo(flowDir, todas);
+        java.io.File spDir = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Spotify");
+        if (spDir.exists()) recolectarMp3Directo(spDir, todas); // V365: también las carpetas de Spotify del móvil
         // Sin repetidas (mismo titulo) y sin la carpeta «Duplicadas».
         java.util.HashSet<String> vistosDj = new java.util.HashSet<>();
         for (java.util.Iterator<java.io.File> it = todas.iterator(); it.hasNext();) {
@@ -5012,7 +5014,8 @@ public class MainActivity extends Activity {
             "🔀 Mezcla Total Aleatoria",
             "💃 Solo Sesión Flamenkito",
             "🆕 Solo Sesión Novedades 2026",
-            "🌴 Solo Sesión Latino / Dance"
+            "🌴 Solo Sesión Latino / Dance",
+            "📁 3 canciones de CADA CARPETA (" + todas.size() + " temas)"
         };
         aviso("🎧 Mirando el estilo de " + todas.size() + " canciones… (la primera vez tarda un poco, luego es al instante)");
         final java.util.ArrayList<java.io.File> todasF = todas;
@@ -5031,11 +5034,11 @@ public class MainActivity extends Activity {
     private void mostrarMenuDj(String[] modos, final java.util.ArrayList<java.io.File> todas) {
         new AlertDialog.Builder(this).setTitle("🎧 Modo DJ · Selección de Sesión").setItems(modos, (d, which) -> {
             java.util.ArrayList<java.io.File> sel = new java.util.ArrayList<>();
-            modoDjBloques3 = (which == 0);
-            if (which == 0) {
+            modoDjBloques3 = (which == 0 || which == 5);
+            if (which == 0 || which == 5) {
                 java.util.LinkedHashMap<String, java.util.ArrayList<java.io.File>> grupos = new java.util.LinkedHashMap<>();
                 for (java.io.File f : todas) {
-                    String st = estiloDj(f);
+                    String st = (which == 5) ? (f.getParentFile() != null ? f.getParentFile().getName() : "Variados") : estiloDj(f);
                     if (st == null || st.trim().isEmpty()) st = "Variados";
                     grupos.computeIfAbsent(st, k -> new java.util.ArrayList<>()).add(f);
                 }
@@ -5103,7 +5106,7 @@ public class MainActivity extends Activity {
             colaDj = sel;
             indiceDj = 0;
             modoDjActivo = true;
-            aviso(modoDjBloques3 ? "🎧 DJ Elegante: 3 temas por estilo iniciado" : "🎧 Sesión DJ iniciada (" + colaDj.size() + " temas)");
+            aviso(modoDjBloques3 ? (which == 5 ? "🎧 DJ: 3 temas de cada carpeta iniciado" : "🎧 DJ Elegante: 3 temas por estilo iniciado") : "🎧 Sesión DJ iniciada (" + colaDj.size() + " temas)");
             reproducirConFundidoDj(colaDj.get(0));
         }).setNegativeButton("Cancelar", null).show();
     }
