@@ -640,6 +640,35 @@ public class MainActivity extends Activity {
         revisarYMusic();
         ymusicAFavoritas();
         copiaDeFavoritos();
+        limpiarJsonDescargas();
+    }
+
+    // V364: borra solos los archivos basura .json (MPREb_…, PL…, UC…) de la carpeta Descargas/downloads. Solo esos nombres exactos, nunca música.
+    private void limpiarJsonDescargas() {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 23 && !permisoArchivos()) return;
+            final SharedPreferences sp = getSharedPreferences("kuli_ajustes", MODE_PRIVATE);
+            final long ahora = System.currentTimeMillis();
+            if (ahora - sp.getLong("limpieza_json_ts", 0) < 6L * 3600000L) return;
+            sp.edit().putLong("limpieza_json_ts", ahora).apply();
+            new Thread(() -> {
+                try {
+                    java.io.File dir = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "downloads");
+                    java.io.File[] fs = dir.listFiles();
+                    if (fs == null) return;
+                    java.util.regex.Pattern pat = java.util.regex.Pattern.compile("^(MPREb_[\\w-]{11}|PL[\\w-]{16,40}|UC[\\w-]{22}|OLAK5uy_[\\w-]{33})\\.json$");
+                    int n = 0;
+                    for (java.io.File f : fs) {
+                        if (f.isFile() && f.length() < 300000 && pat.matcher(f.getName()).matches() && f.delete()) n++;
+                    }
+                    if (n > 0) {
+                        final int borrados = n;
+                        diag("Limpieza: " + n + " archivos .json borrados de Descargas/downloads");
+                        runOnUiThread(() -> aviso("🧹 " + borrados + " archivos basura borrados"));
+                    }
+                } catch (Throwable ignorar) { }
+            }).start();
+        } catch (Throwable ignorar) { }
     }
     @Override protected void onPause() {
         ui.removeCallbacks(ticker);
@@ -2202,8 +2231,8 @@ public class MainActivity extends Activity {
                 meta.setDataSource(this, uri);
                 String titulo = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
                 String autor = meta.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
-                if (titulo != null && !titulo.trim().isEmpty()) tituloActual = titulo;
-                if (autor != null && !autor.trim().isEmpty()) artistaActual = autor;
+                if (titulo != null && !titulo.trim().isEmpty()) tituloActual = arreglarTildes(titulo); // V364: tildes rotas en pantalla y en el coche
+                if (autor != null && !autor.trim().isEmpty()) artistaActual = arreglarTildes(autor);
                 byte[] bytes = meta.getEmbeddedPicture();
                 if (bytes != null) {
                     Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
