@@ -576,7 +576,7 @@ public class MainActivity extends Activity {
         pagMed.setPadding(dp(16), dp(20), dp(16), dp(20));
         scrollMed.addView(pagMed);
 
-        for (View v : new View[]{carpeta, ordenar, descargas, fila2}) {
+        for (View v : new View[]{carpeta, ordenar, descargas, spot, fila2}) {
             if (v != null && v.getParent() instanceof android.view.ViewGroup) {
                 android.view.ViewGroup.LayoutParams lp = v.getLayoutParams();
                 ((android.view.ViewGroup) v.getParent()).removeView(v);
@@ -976,10 +976,19 @@ public class MainActivity extends Activity {
         } catch (Throwable ignorar) { }
     }
 
-    private volatile int orgEncontrados = 0, orgMovidos = 0, orgRevision = 0;
+    // V363: corrige textos con las tildes rotas («HÃºngara» → «Húngara», «â€“» → «–»)
+    private static String arreglarTildes(String t) {
+        try {
+            if (t == null || !(t.contains("Ã") || t.contains("â€") || t.contains("Â"))) return t;
+            String f = new String(t.getBytes(java.nio.charset.Charset.forName("windows-1252")), java.nio.charset.StandardCharsets.UTF_8);
+            return f.indexOf('\uFFFD') >= 0 ? t : f;
+        } catch (Throwable e) { return t; }
+    }
+
+    private volatile int orgEncontrados = 0, orgMovidos = 0, orgRevision = 0, orgFallos = 0;
     private volatile String orgError = "";
 
-    // V362: botón propio para la carpeta Spotify: pide permiso si falta y cuenta en pantalla lo que ha hecho
+    // V363: sube cada carpeta de Música/Spotify al NAS CON su nombre y sus canciones dentro (no se mueve ni se borra nada del móvil)
     private void pasarSpotify() {
         if (android.os.Build.VERSION.SDK_INT >= 23 && !permisoArchivos()) {
             aviso("Primero acepta el permiso de archivos y vuelve a pulsar");
@@ -989,16 +998,57 @@ public class MainActivity extends Activity {
         final java.io.File sp = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Spotify");
         if (!sp.exists()) { aviso("No encuentro la carpeta Música/Spotify"); return; }
         if (sp.listFiles() == null) { aviso("No puedo abrir la carpeta Spotify (falta permiso de archivos)"); return; }
-        aviso("Organizando la carpeta Spotify… espera");
+        if (!hayWifi()) { aviso("Necesitas la WiFi de casa (o la VPN) para subir al NAS"); return; }
+        aviso("Mirando la carpeta Spotify…");
         new Thread(() -> {
-            orgEncontrados = 0; orgMovidos = 0; orgRevision = 0; orgError = "";
-            autoOrganizarAlbumesDescargados(true);
-            final String r = orgError.isEmpty()
-                ? ("🎧 Spotify: " + orgEncontrados + " canciones encontradas · " + orgMovidos + " movidas a KULI MUSIC" + (orgRevision > 0 ? " · " + orgRevision + " a Revisión" : ""))
-                : ("⚠ Error: " + orgError);
-            diag(r);
-            runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Carpeta Spotify").setMessage(r).setPositiveButton("OK", null).show());
+            final LinkedHashMap<String, ArrayList<Uri>> grupos = new LinkedHashMap<>();
+            final ArrayList<Uri> sueltas = new ArrayList<>();
+            java.io.File[] hijos = sp.listFiles();
+            java.util.Arrays.sort(hijos, (x, y) -> x.getName().compareToIgnoreCase(y.getName()));
+            for (java.io.File h : hijos) {
+                if (h.isDirectory()) {
+                    ArrayList<java.io.File> fs = new ArrayList<>();
+                    recogerAudiosRec(h, fs, 0);
+                    if (fs.isEmpty()) continue;
+                    java.util.Collections.sort(fs, (x, y) -> x.getName().compareToIgnoreCase(y.getName()));
+                    ArrayList<Uri> us = new ArrayList<>();
+                    for (java.io.File f : fs) us.add(Uri.fromFile(f));
+                    String nombre = arreglarTildes(h.getName()).trim();
+                    if (grupos.containsKey(nombre)) grupos.get(nombre).addAll(us); else grupos.put(nombre, us);
+                } else {
+                    String nm = h.getName().toLowerCase();
+                    if (h.length() > 30000 && (nm.endsWith(".mp3") || nm.endsWith(".m4a"))) sueltas.add(Uri.fromFile(h));
+                }
+            }
+            if (!sueltas.isEmpty()) grupos.put("Spotify", sueltas);
+            int tot = 0;
+            for (ArrayList<Uri> g : grupos.values()) tot += g.size();
+            final int totalCanciones = tot;
+            if (grupos.isEmpty()) { aviso("No he encontrado canciones mp3 o m4a en la carpeta Spotify"); return; }
+            final StringBuilder lista = new StringBuilder();
+            int n = 0;
+            for (Map.Entry<String, ArrayList<Uri>> e : grupos.entrySet()) {
+                if (n++ < 15) lista.append("📁 ").append(e.getKey()).append("  (").append(e.getValue().size()).append(")\n");
+            }
+            if (grupos.size() > 15) lista.append("… y ").append(grupos.size() - 15).append(" carpetas más\n");
+            diag("Spotify: " + grupos.size() + " carpetas, " + totalCanciones + " canciones");
+            runOnUiThread(() -> new AlertDialog.Builder(this)
+                .setTitle("Subir Spotify al NAS")
+                .setMessage(grupos.size() + " carpetas · " + totalCanciones + " canciones\n\n" + lista
+                    + "\nSe suben al NAS cada una con su nombre. En el móvil no se borra ni se mueve nada. Las que ya estén en el NAS no se repiten.")
+                .setPositiveButton("SUBIR", (d, w) -> subirCarpetasSpotify(new ArrayList<>(grupos.entrySet()), 0))
+                .setNegativeButton("CANCELAR", null).show());
         }).start();
+    }
+
+    private void subirCarpetasSpotify(final ArrayList<Map.Entry<String, ArrayList<Uri>>> cola, final int i) {
+        if (i >= cola.size()) {
+            runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("✅ Spotify en el NAS")
+                .setMessage(cola.size() + " carpetas procesadas. Búscalas en la pestaña Biblioteca/NAS.")
+                .setPositiveButton("OK", null).show());
+            return;
+        }
+        runOnUiThread(() -> subirVariasAlNas(cola.get(i).getValue(), cola.get(i).getKey(), null, () -> subirCarpetasSpotify(cola, i + 1)));
     }
 
     private void autoOrganizarAlbumesDescargados(boolean avisarSiNada) {
@@ -1024,8 +1074,6 @@ public class MainActivity extends Activity {
                     }
                 }
             }
-            // V361: la carpeta Música/Spotify (y sus subcarpetas) también se organiza y se sube al NAS, igual que Prism
-            recogerAudiosRec(new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Spotify"), cand, 0);
             orgEncontrados = cand.size();
             if (cand.isEmpty()) return;
 
@@ -1052,6 +1100,7 @@ public class MainActivity extends Activity {
                 if (ip.tit == null || ip.tit.trim().isEmpty()) ip.tit = f.getName().replaceFirst("\\.[^.]+$", "");
                 if (ip.art == null) ip.art = "";
                 if (ip.alb == null) ip.alb = "";
+                ip.tit = arreglarTildes(ip.tit); ip.art = arreglarTildes(ip.art); ip.alb = arreglarTildes(ip.alb); // V363
                 infos.add(ip);
 
                 String kAlb = ip.alb.trim().toLowerCase();
@@ -1064,6 +1113,7 @@ public class MainActivity extends Activity {
             final java.util.ArrayList<Uri> urisParaNas = new java.util.ArrayList<>();
             java.util.HashSet<String> albumesCreados = new java.util.HashSet<>();
             for (InfoPista ip : infos) {
+              try {
                 if (!esNombreValido(ip.tit)) {
                     java.io.File destFile = new java.io.File(dirRevision, ip.f.getName());
                     ip.f.renameTo(destFile);
@@ -1105,6 +1155,7 @@ public class MainActivity extends Activity {
                     nombreFinal = (!artLimpio.isEmpty() ? (artLimpio + " - " + titLimpio) : titLimpio) + ext;
                 }
 
+                destinoDir.mkdirs(); // V363: antes fallaba si la carpeta de estilo (p. ej. «Navidad») no existía
                 java.io.File destFile = new java.io.File(destinoDir, nombreFinal);
                 if (!destFile.exists()) {
                     if (!ip.f.renameTo(destFile)) {
@@ -1119,6 +1170,7 @@ public class MainActivity extends Activity {
                     orgMovidos = movidos;
                     urisParaNas.add(Uri.fromFile(destFile));
                 }
+              } catch (Throwable ef) { orgFallos++; diag("organizar fallo en " + ip.f.getName() + ": " + ef); } // un fallo no para el resto
             }
             if (movidos > 0 && !urisParaNas.isEmpty()) {
                 final int tot = movidos;
