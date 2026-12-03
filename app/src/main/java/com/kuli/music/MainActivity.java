@@ -534,6 +534,12 @@ public class MainActivity extends Activity {
         descargas.setOnLongClickListener(v -> { elegirCarpetaDescargas(); return true; });
         pantalla.addView(descargas, new LinearLayout.LayoutParams(-1, -2));
 
+        TextView spot = texto("🎧  Pasar carpeta Spotify a KULI MUSIC", 14, DORADO);
+        spot.setPadding(dp(12), dp(10), dp(12), dp(10));
+        spot.setGravity(Gravity.CENTER_HORIZONTAL);
+        spot.setOnClickListener(v -> pasarSpotify());
+        pantalla.addView(spot, new LinearLayout.LayoutParams(-1, -2));
+
         TextView revision = texto("🗑  Gestionar archivos en REVISIÓN", 13, Color.RED);
         revision.setPadding(dp(12), dp(6), dp(12), dp(6));
         revision.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -970,6 +976,31 @@ public class MainActivity extends Activity {
         } catch (Throwable ignorar) { }
     }
 
+    private volatile int orgEncontrados = 0, orgMovidos = 0, orgRevision = 0;
+    private volatile String orgError = "";
+
+    // V362: botón propio para la carpeta Spotify: pide permiso si falta y cuenta en pantalla lo que ha hecho
+    private void pasarSpotify() {
+        if (android.os.Build.VERSION.SDK_INT >= 23 && !permisoArchivos()) {
+            aviso("Primero acepta el permiso de archivos y vuelve a pulsar");
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE, android.Manifest.permission.READ_EXTERNAL_STORAGE}, 204);
+            return;
+        }
+        final java.io.File sp = new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Spotify");
+        if (!sp.exists()) { aviso("No encuentro la carpeta Música/Spotify"); return; }
+        if (sp.listFiles() == null) { aviso("No puedo abrir la carpeta Spotify (falta permiso de archivos)"); return; }
+        aviso("Organizando la carpeta Spotify… espera");
+        new Thread(() -> {
+            orgEncontrados = 0; orgMovidos = 0; orgRevision = 0; orgError = "";
+            autoOrganizarAlbumesDescargados(true);
+            final String r = orgError.isEmpty()
+                ? ("🎧 Spotify: " + orgEncontrados + " canciones encontradas · " + orgMovidos + " movidas a KULI MUSIC" + (orgRevision > 0 ? " · " + orgRevision + " a Revisión" : ""))
+                : ("⚠ Error: " + orgError);
+            diag(r);
+            runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Carpeta Spotify").setMessage(r).setPositiveButton("OK", null).show());
+        }).start();
+    }
+
     private void autoOrganizarAlbumesDescargados(boolean avisarSiNada) {
         try {
             java.io.File dl = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
@@ -995,6 +1026,7 @@ public class MainActivity extends Activity {
             }
             // V361: la carpeta Música/Spotify (y sus subcarpetas) también se organiza y se sube al NAS, igual que Prism
             recogerAudiosRec(new java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Spotify"), cand, 0);
+            orgEncontrados = cand.size();
             if (cand.isEmpty()) return;
 
             class InfoPista {
@@ -1035,6 +1067,7 @@ public class MainActivity extends Activity {
                 if (!esNombreValido(ip.tit)) {
                     java.io.File destFile = new java.io.File(dirRevision, ip.f.getName());
                     ip.f.renameTo(destFile);
+                    orgRevision++;
                     continue;
                 }
 
@@ -1083,6 +1116,7 @@ public class MainActivity extends Activity {
                         ip.f.delete();
                     }
                     movidos++;
+                    orgMovidos = movidos;
                     urisParaNas.add(Uri.fromFile(destFile));
                 }
             }
@@ -1096,7 +1130,7 @@ public class MainActivity extends Activity {
                     try { subirAutomatico(urisParaNas, null); } catch (Throwable ignored) {}
                 });
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable t) { orgError = String.valueOf(t.getMessage()); diag("organizar ERROR " + t); }
     }
 
 
@@ -2022,6 +2056,10 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int codigo, String[] permisos, int[] resultados) {
         super.onRequestPermissionsResult(codigo, permisos, resultados);
+        if (codigo == 204) {
+            aviso(resultados.length > 0 && resultados[0] == android.content.pm.PackageManager.PERMISSION_GRANTED ? "Permiso concedido. Pulsa otra vez «Pasar carpeta Spotify»" : "Sin permiso no puedo mover las canciones");
+            return;
+        }
         if (codigo == 203) {
             if (resultados.length > 0 && resultados[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) { restaurarFavoritosUnaVez(); guardarCopiaFavoritos(); }
             return;
