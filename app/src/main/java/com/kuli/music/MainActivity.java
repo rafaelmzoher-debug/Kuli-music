@@ -2873,45 +2873,64 @@ public class MainActivity extends Activity {
                     final int[] c = {0, 0, 0, 0}; // renombradas, apartadas repetidas, sin etiqueta, fallos
                     final String[] fallo = {""};
                     try {
-                        conNas(disco -> {
-                            if (!disco.folderExists("KULI PAPELERA")) disco.mkdir("KULI PAPELERA");
-                            int hechos = 0;
-                            for (String r : todas) {
-                                try {
-                                    String carpeta = r.substring(0, r.indexOf('/'));
-                                    String archivo = r.substring(r.lastIndexOf('/') + 1);
-                                    String origen = "KULI MUSIC\\" + r.replace('/', '\\');
-                                    byte[] b = new byte[131072];
-                                    int n = 0;
-                                    try (File f = disco.openFile(origen, EnumSet.of(AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
-                                            SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE));
-                                         InputStream in = f.getInputStream()) {
-                                        int x;
-                                        while (n < b.length && (x = in.read(b, n, b.length - n)) > 0) n += x;
+                        final java.util.HashSet<String> hecha = new java.util.HashSet<>(); // V368: las ya tratadas no se repiten si se corta la conexión
+                        int ini = 0;
+                        while (ini < todas.size()) {
+                            final java.util.List<String> lote = todas.subList(ini, Math.min(ini + 20, todas.size()));
+                            try {
+                                conNas(disco -> {
+                                    if (!disco.folderExists("KULI PAPELERA")) disco.mkdir("KULI PAPELERA");
+                                    for (String r : lote) {
+                                        if (hecha.contains(r)) continue;
+                                        try {
+                                            String carpeta = r.substring(0, r.indexOf('/'));
+                                            String archivo = r.substring(r.lastIndexOf('/') + 1);
+                                            String origen = "KULI MUSIC\\" + r.replace('/', '\\');
+                                            byte[] b = new byte[131072];
+                                            int n = 0;
+                                            try (File f = disco.openFile(origen, EnumSet.of(AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
+                                                    SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE));
+                                                 InputStream in = f.getInputStream()) {
+                                                int x;
+                                                while (n < b.length && (x = in.read(b, n, b.length - n)) > 0) n += x;
+                                            }
+                                            String[] t = leerEtiquetaId3(b, n);
+                                            if (t == null) { c[2]++; hecha.add(r); continue; }
+                                            String nom = (t[0].isEmpty() ? t[1] : (t[1].isEmpty() ? t[0] : t[0] + " - " + t[1]));
+                                            nom = arreglarTildes(nom).replaceAll("[\\\\/:*?\"<>|]", "_").replaceAll("\\s+", " ").trim();
+                                            if (nom.length() > 150) nom = nom.substring(0, 150).trim();
+                                            if (nom.isEmpty()) { c[2]++; hecha.add(r); continue; }
+                                            String destino = "KULI MUSIC\\" + carpeta + "\\" + nom + ".mp3";
+                                            if (disco.fileExists(destino)) {
+                                                String pap = "KULI PAPELERA\\" + carpeta + "__" + archivo;
+                                                if (disco.fileExists(pap)) { c[3]++; hecha.add(r); continue; }
+                                                try (File f = disco.openFile(origen, EnumSet.of(AccessMask.DELETE), null, SMB2ShareAccess.ALL,
+                                                        SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE))) { f.rename(pap); }
+                                                c[1]++;
+                                            } else {
+                                                try (File f = disco.openFile(origen, EnumSet.of(AccessMask.DELETE), null, SMB2ShareAccess.ALL,
+                                                        SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE))) { f.rename(destino); }
+                                                c[0]++;
+                                            }
+                                            hecha.add(r);
+                                        } catch (Exception e) {
+                                            String m = String.valueOf(e);
+                                            if (m.contains("TransportException") || m.contains("connection abort") || m.contains("Broken pipe") || m.contains("reset") || m.contains("timed out"))
+                                                throw e; // se cortó la conexión: conNas vuelve a conectar y sigue por donde iba
+                                            c[3]++; hecha.add(r);
+                                            if (fallo[0].isEmpty()) fallo[0] = e.getClass().getSimpleName() + ": " + e.getMessage();
+                                        }
                                     }
-                                    String[] t = leerEtiquetaId3(b, n);
-                                    if (t == null) { c[2]++; continue; }
-                                    String nom = (t[0].isEmpty() ? t[1] : (t[1].isEmpty() ? t[0] : t[0] + " - " + t[1]));
-                                    nom = arreglarTildes(nom).replaceAll("[\\\\/:*?\"<>|]", "_").replaceAll("\\s+", " ").trim();
-                                    if (nom.length() > 150) nom = nom.substring(0, 150).trim();
-                                    if (nom.isEmpty()) { c[2]++; continue; }
-                                    String destino = "KULI MUSIC\\" + carpeta + "\\" + nom + ".mp3";
-                                    if (disco.fileExists(destino)) {
-                                        String pap = "KULI PAPELERA\\" + carpeta + "__" + archivo;
-                                        if (disco.fileExists(pap)) { c[3]++; continue; }
-                                        try (File f = disco.openFile(origen, EnumSet.of(AccessMask.DELETE), null, SMB2ShareAccess.ALL,
-                                                SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE))) { f.rename(pap); }
-                                        c[1]++;
-                                    } else {
-                                        try (File f = disco.openFile(origen, EnumSet.of(AccessMask.DELETE), null, SMB2ShareAccess.ALL,
-                                                SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE))) { f.rename(destino); }
-                                        c[0]++;
-                                    }
-                                } catch (Exception e) { c[3]++; if (fallo[0].isEmpty()) fallo[0] = e.getClass().getSimpleName() + ": " + e.getMessage(); }
-                                if (++hechos % 40 == 0) { final String m = "Hechas " + hechos + " de " + todas.size() + "…"; runOnUiThread(() -> aviso(m)); }
+                                    return null;
+                                });
+                            } catch (Throwable e) {
+                                for (String r : lote) if (!hecha.contains(r)) { c[3]++; hecha.add(r); }
+                                if (fallo[0].isEmpty()) fallo[0] = "Se cortó la conexión: " + e.getClass().getSimpleName();
                             }
-                            return null;
-                        });
+                            ini += 20;
+                            final String m2 = "Hechas " + Math.min(ini, todas.size()) + " de " + todas.size() + "…";
+                            runOnUiThread(() -> aviso(m2));
+                        }
                     } catch (Throwable e) {
                         runOnUiThread(() -> mostrarErrorNas("No se pudieron poner los nombres", e));
                         return;
