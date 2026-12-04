@@ -2707,13 +2707,14 @@ public class MainActivity extends Activity {
         if (grupos.isEmpty()) { aviso("No hay canciones en la carpeta KULI MUSIC del NAS"); return; }
         final ArrayList<String> claves = new ArrayList<>(grupos.keySet());
         final ArrayList<String> todas = new ArrayList<>();
-        String[] items = new String[claves.size() + 3]; // V346/V353
+        String[] items = new String[claves.size() + 4]; // V346/V353/V367
         items[0] = "🎛  MODO DJ  (4 de cada estilo y cambia)";
         items[1] = "🎨  Ordenar «Pop», «Flamenkito» o «Latino»…";
         items[2] = "🧺  Elegir canciones (mover o apartar)"; // V353
+        items[3] = "🏷  Poner nombre real a los «cancion_…» (todas las carpetas)"; // V367
         for (int i = 0; i < claves.size(); i++) {
             ArrayList<String> lista = grupos.get(claves.get(i));
-            items[i + 3] = "📁  " + claves.get(i) + "  (" + lista.size() + ")";
+            items[i + 4] = "📁  " + claves.get(i) + "  (" + lista.size() + ")";
             todas.addAll(lista);
         }
         try { if (dlgNasActual != null && dlgNasActual.isShowing()) dlgNasActual.dismiss(); } catch (Exception ignorar) { } // V353
@@ -2722,7 +2723,8 @@ public class MainActivity extends Activity {
                 if (i == 0) modoDj(grupos);
                 else if (i == 1) reclasificarPopNas(grupos);
                 else if (i == 2) elegirCancionesFuente(grupos);
-                else mostrarCancionesNas(claves.get(i - 3), grupos.get(claves.get(i - 3)), grupos);
+                else if (i == 3) nombrarCancionesTodas(grupos);
+                else mostrarCancionesNas(claves.get(i - 4), grupos.get(claves.get(i - 4)), grupos);
             })
             .setPositiveButton("▶ TODO", (d, w) -> reproducirListaNas(todas, 0))
             .setNeutralButton("🔍 BUSCAR", (d, w) -> buscarEnNas(grupos))
@@ -2852,6 +2854,75 @@ public class MainActivity extends Activity {
             if ((tit == null || tit.isEmpty()) && (art == null || art.isEmpty())) return null;
             return new String[]{art == null ? "" : art, tit == null ? "" : tit};
         } catch (Throwable e) { return null; }
+    }
+
+    // V367: pone el nombre real («Artista - Título.mp3») a todas las «cancion_…» del NAS, mirando la etiqueta de dentro.
+    // Si ya existe esa canción con nombre en la misma carpeta, la «cancion_…» sobrante NO se borra: se aparta a «KULI PAPELERA».
+    private void nombrarCancionesTodas(final LinkedHashMap<String, ArrayList<String>> grupos) {
+        final ArrayList<String> todas = new ArrayList<>();
+        for (ArrayList<String> g : grupos.values())
+            for (String r : g) if (nombreSinExtension(r).startsWith("cancion_") && r.toLowerCase().endsWith(".mp3") && r.indexOf('/') > 0) todas.add(r);
+        if (todas.isEmpty()) { aviso("No hay canciones «cancion_…» en el NAS"); return; }
+        new AlertDialog.Builder(this).setTitle("🏷 Poner nombre real")
+            .setMessage("Hay " + todas.size() + " canciones «cancion_…» en el NAS.\n\nLa app mira el título y el artista de dentro de cada una y le pone su nombre. Si esa canción ya está con nombre en la misma carpeta, la repetida no se borra: se aparta a «KULI PAPELERA».\n\nLas que no tengan nada dentro se quedan como están.\n\nTarda unos minutos. No cierres la app.")
+            .setPositiveButton("EMPEZAR", (d, w) -> {
+                listaNasCambiada = true;
+                aviso("Leyendo " + todas.size() + " canciones…");
+                new Thread(() -> {
+                    pantallaFija(true);
+                    final int[] c = {0, 0, 0, 0}; // renombradas, apartadas repetidas, sin etiqueta, fallos
+                    final String[] fallo = {""};
+                    try {
+                        conNas(disco -> {
+                            if (!disco.folderExists("KULI PAPELERA")) disco.mkdir("KULI PAPELERA");
+                            int hechos = 0;
+                            for (String r : todas) {
+                                try {
+                                    String carpeta = r.substring(0, r.indexOf('/'));
+                                    String archivo = r.substring(r.lastIndexOf('/') + 1);
+                                    String origen = "KULI MUSIC\\" + r.replace('/', '\\');
+                                    byte[] b = new byte[131072];
+                                    int n = 0;
+                                    try (File f = disco.openFile(origen, EnumSet.of(AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
+                                            SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE));
+                                         InputStream in = f.getInputStream()) {
+                                        int x;
+                                        while (n < b.length && (x = in.read(b, n, b.length - n)) > 0) n += x;
+                                    }
+                                    String[] t = leerEtiquetaId3(b, n);
+                                    if (t == null) { c[2]++; continue; }
+                                    String nom = (t[0].isEmpty() ? t[1] : (t[1].isEmpty() ? t[0] : t[0] + " - " + t[1]));
+                                    nom = arreglarTildes(nom).replaceAll("[\\\\/:*?\"<>|]", "_").replaceAll("\\s+", " ").trim();
+                                    if (nom.length() > 150) nom = nom.substring(0, 150).trim();
+                                    if (nom.isEmpty()) { c[2]++; continue; }
+                                    String destino = "KULI MUSIC\\" + carpeta + "\\" + nom + ".mp3";
+                                    if (disco.fileExists(destino)) {
+                                        String pap = "KULI PAPELERA\\" + carpeta + "__" + archivo;
+                                        if (disco.fileExists(pap)) { c[3]++; continue; }
+                                        try (File f = disco.openFile(origen, EnumSet.of(AccessMask.DELETE), null, SMB2ShareAccess.ALL,
+                                                SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE))) { f.rename(pap); }
+                                        c[1]++;
+                                    } else {
+                                        try (File f = disco.openFile(origen, EnumSet.of(AccessMask.DELETE), null, SMB2ShareAccess.ALL,
+                                                SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE))) { f.rename(destino); }
+                                        c[0]++;
+                                    }
+                                } catch (Exception e) { c[3]++; if (fallo[0].isEmpty()) fallo[0] = e.getClass().getSimpleName() + ": " + e.getMessage(); }
+                                if (++hechos % 40 == 0) { final String m = "Hechas " + hechos + " de " + todas.size() + "…"; runOnUiThread(() -> aviso(m)); }
+                            }
+                            return null;
+                        });
+                    } catch (Throwable e) {
+                        runOnUiThread(() -> mostrarErrorNas("No se pudieron poner los nombres", e));
+                        return;
+                    } finally { runOnUiThread(() -> pantallaFija(false)); }
+                    diag("Nombres reales: " + c[0] + " renombradas, " + c[1] + " repetidas apartadas, " + c[2] + " sin etiqueta, " + c[3] + " fallos " + fallo[0]);
+                    runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("✓ Hecho")
+                        .setMessage("• Con su nombre real: " + c[0] + "\n• Repetidas apartadas a KULI PAPELERA: " + c[1] + "\n• Sin nada dentro (se quedan igual): " + c[2]
+                            + (c[3] > 0 ? "\n• No se han podido: " + c[3] + (fallo[0].isEmpty() ? "" : "\n(" + fallo[0] + ")") : ""))
+                        .setPositiveButton("OK", null).show());
+                }).start();
+            }).setNegativeButton("CANCELAR", null).show();
     }
 
     private void etiquetasPop(final LinkedHashMap<String, ArrayList<String>> grupos) {
