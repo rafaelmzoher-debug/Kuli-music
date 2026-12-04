@@ -4069,7 +4069,9 @@ public class MainActivity extends Activity {
 
     private String nombreDeUri(Uri uri) {
         String nombre = null;
-        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+        // V366: los archivos del móvil (file://) no dan nombre por el Cursor: antes se subían como «cancion_123…». Ahora llevan su nombre real.
+        if ("file".equals(uri.getScheme()) && uri.getPath() != null) nombre = new java.io.File(uri.getPath()).getName();
+        if (nombre == null || nombre.trim().isEmpty()) try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
             if (c != null && c.moveToFirst()) nombre = c.getString(0);
         } catch (Exception ignored) { }
         if (nombre == null || nombre.trim().isEmpty()) nombre = "cancion_" + System.currentTimeMillis() + ".mp3";
