@@ -210,7 +210,8 @@ fila2.addView(nas, lpCol); p.addView(fila2);
                     + "\n\nComprueba que el NAS está encendido y que estás en la WiFi de casa.")
                 .setPositiveButton("CERRAR", null).show();
         } else {
-            String t = r.copiadas + " copiadas (" + r.personas + " personas, " + r.animales + " animales)";
+            String t = r.copiadas + " copiadas (" + r.personas + " personas, " + r.animales + " animales, " + r.dudosas + " dudosas)";
+            if (r.descartadas > 0) t += " · " + r.descartadas + " descartadas";
             if (r.omitidas > 0) t += " · " + r.omitidas + " ya estaban";
             if (r.fallos > 0) t += " · " + r.fallos + " con fallo";
             estado.setText(cancelar.get() ? "Parado" : (r.abortado ? "Se cortó la conexión" : "✓ Terminado"));
@@ -454,11 +455,6 @@ fila2.addView(nas, lpCol); p.addView(fila2);
         campo.setSelectAllOnFocus(true);
         box.addView(campo);
 
-        final android.widget.CheckBox chkMascotas = new android.widget.CheckBox(this);
-        chkMascotas.setText("Separar animales en subcarpeta Mascotas");
-        chkMascotas.setChecked(prefs().getBoolean("sep_mascotas", true));
-        box.addView(chkMascotas);
-
         final android.widget.CheckBox chkWa = new android.widget.CheckBox(this);
         chkWa.setText("Incluir fotos/vídeos de WhatsApp y Telegram");
         chkWa.setChecked(prefs().getBoolean("inc_wa", false));
@@ -472,7 +468,6 @@ fila2.addView(nas, lpCol); p.addView(fila2);
                     if (ip.isEmpty()) ip = CopiaFotos.IP_DEFECTO;
                     prefs().edit()
                         .putString("nas_ip", ip)
-                        .putBoolean("sep_mascotas", chkMascotas.isChecked())
                         .putBoolean("inc_wa", chkWa.isChecked())
                         .apply();
                     contarPendientes();

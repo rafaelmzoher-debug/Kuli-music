@@ -59,7 +59,7 @@ public class JobCopia extends JobService {
                 : new android.app.Notification.Builder(this);
             b.setSmallIcon(android.R.drawable.ic_menu_gallery)
              .setContentTitle("✅ Kuli Fotos · Copia terminada")
-             .setContentText(copiadas + " fotos con personas guardadas · " + omitidas + " omitidas")
+             .setContentText(copiadas + " fotos y vídeos guardados · " + omitidas + " repetidas")
              .setAutoCancel(true);
             nm.notify(9021, b.build());
         } catch (Throwable ignored) {}

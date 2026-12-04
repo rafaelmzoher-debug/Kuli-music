@@ -45,7 +45,7 @@ final class CopiaFotos {
     static final class Resultado {
         int copiadas, omitidas, fallos;
         boolean abortado;
-        int personas, animales;
+        int personas, animales, dudosas, descartadas;
         String ultimoError = "";
     }
     private interface Tarea<T> { T ejecutar(DiskShare disco) throws Exception; }
@@ -146,46 +146,28 @@ final class CopiaFotos {
                 if (p != null) p.alAvanzar(i, lista.size(), it.nombre);
                 int tipo = clasificarPersonaOAnimal(ctx, it);
                 if (tipo == 0) {
-                    r.omitidas++;
+                    r.descartadas++;
                     nuevas.add(it.clave);
                     if (nuevas.size() >= 20) { guardar(ctx, nuevas); nuevas.clear(); }
                     continue;
                 }
-                if (tipo == 1) r.personas++; else r.animales++;
-                boolean sepMascotas = ctx.getSharedPreferences("fotos", Context.MODE_PRIVATE).getBoolean("sep_mascotas", true);
-                String dirDia = dirPorDia(it) + (tipo == 2 && sepMascotas ? java.io.File.separator + "Mascotas" : "");
-                String destino = dirDia + java.io.File.separator + it.nombre;
+                final String carpeta = tipo == 3 ? CARPETA + "\\Dudosas" : CARPETA;
                 try {
-                final boolean[] yaEstaba = new boolean[]{false};
-                conNas(ctx, d -> {
-                    asegurar(d, creadas, CARPETA);
-                    asegurar(d, creadas, dirDia);
-                    if (tipo == 1) {
-                        try {
-                            String viejoMascota = dirPorDia(it) + java.io.File.separator + "Mascotas" + java.io.File.separator + it.nombre;
-                            if (d.fileExists(viejoMascota)) d.rm(viejoMascota);
-                        } catch (Throwable ignored) {}
-                    }
-                    if (d.fileExists(destino)) {
-                        yaEstaba[0] = true;
+                    final boolean[] yaEstaba = new boolean[]{false};
+                    conNas(ctx, d -> {
+                        asegurar(d, creadas, CARPETA);
+                        asegurar(d, creadas, carpeta);
+                        yaEstaba[0] = subir(ctx, d, it, carpeta);
+                        return null;
+                    });
+                    if (yaEstaba[0]) {
+                        r.omitidas++;
                     } else {
-                        try {
-                            long n = copiarUno(ctx, d, it.uri, destino);
-                            if (n <= 0) throw new java.io.IOException("archivo vacío");
-                        } catch (Exception e) {
-                            try { d.rm(destino); } catch (Exception ignorar) { }
-                            throw e;
-                        }
+                        r.copiadas++;
+                        if (tipo == 1) r.personas++; else if (tipo == 2) r.animales++; else r.dudosas++;
                     }
-                    return null;
-                });
-                if (yaEstaba[0]) {
-                    r.omitidas++;
-                } else {
-                    r.copiadas++;
-                }
-                nuevas.add(it.clave);
-                seguidos = 0;
+                    nuevas.add(it.clave);
+                    seguidos = 0;
             } catch (Throwable t) {
                 Exception e = (t instanceof Exception) ? (Exception) t : new Exception(t);
                     r.fallos++;
@@ -202,6 +184,74 @@ final class CopiaFotos {
         return r;
     }
 
+
+    // ---- Subir sin repetidas: nombre = fecha y hora; se compara el contenido ----
+    // Devuelve true si esa misma foto ya estaba en el NAS.
+    private static boolean subir(Context ctx, DiskShare d, Item it, String carpeta) throws Exception {
+        SharedPreferences sp = ctx.getSharedPreferences("fotos", Context.MODE_PRIVATE);
+        String huella;
+        try (InputStream in = ctx.getContentResolver().openInputStream(it.uri)) {
+            huella = huella(in);
+        }
+        String conocida = sp.getString("h_" + huella, null);
+        if (conocida != null && mismoTam(d, conocida, it.tam)) {
+            sp.edit().putString("r_" + it.clave, conocida).apply();
+            return true;
+        }
+        // Si ya se copió con la ordenación antigua (carpetas por día), no se duplica
+        for (String vieja : new String[]{destinoDe(it), dirPorDia(it) + "\\Mascotas\\" + it.nombre}) {
+            if (mismoTam(d, vieja, it.tam) && huella.equals(huellaNas(d, vieja))) {
+                anotar(sp, it, huella, vieja);
+                return true;
+            }
+        }
+        int punto = it.nombre.lastIndexOf('.');
+        String ext = punto >= 0 ? it.nombre.substring(punto).toLowerCase(Locale.ROOT) : (it.video ? ".mp4" : ".jpg");
+        String base = new java.text.SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(new java.util.Date(it.fecha));
+        String destino = carpeta + "\\" + base + ext;
+        for (int n = 2; d.fileExists(destino); n++) {
+            if (mismoTam(d, destino, it.tam) && huella.equals(huellaNas(d, destino))) {
+                anotar(sp, it, huella, destino);
+                return true;
+            }
+            destino = carpeta + "\\" + base + "_" + n + ext;
+        }
+        try {
+            if (copiarUno(ctx, d, it.uri, destino) <= 0) throw new java.io.IOException("archivo vacío");
+        } catch (Exception e) {
+            try { d.rm(destino); } catch (Exception ignorar) { }
+            throw e;
+        }
+        anotar(sp, it, huella, destino);
+        return false;
+    }
+
+    private static void anotar(SharedPreferences sp, Item it, String huella, String ruta) {
+        sp.edit().putString("h_" + huella, ruta).putString("r_" + it.clave, ruta).apply();
+    }
+
+    private static boolean mismoTam(DiskShare d, String ruta, long tam) {
+        try {
+            return d.fileExists(ruta) && d.getFileInformation(ruta).getStandardInformation().getEndOfFile() == tam;
+        } catch (Exception e) { return false; }
+    }
+
+    private static String huella(InputStream in) throws Exception {
+        if (in == null) throw new java.io.IOException("No se puede leer el archivo");
+        java.security.MessageDigest md = java.security.MessageDigest.getInstance("MD5");
+        byte[] buf = new byte[131072];
+        int n;
+        while ((n = in.read(buf)) != -1) md.update(buf, 0, n);
+        return new java.math.BigInteger(1, md.digest()).toString(16);
+    }
+
+    private static String huellaNas(DiskShare d, String ruta) throws Exception {
+        try (File f = d.openFile(ruta, EnumSet.of(AccessMask.GENERIC_READ), null, SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN, EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE));
+             InputStream in = f.getInputStream()) {
+            return huella(in);
+        }
+    }
 
     // ---- Rutas en el NAS ----
     private static String dirAnio(Item it) {
@@ -237,19 +287,8 @@ final class CopiaFotos {
         return conNas(ctx, disco -> {
             StringBuilder sb = new StringBuilder("NAS: " + ip(ctx) + "\nCarpeta: Public / " + CARPETA + "\n\n");
             if (!disco.folderExists(CARPETA)) return sb.append("La carpeta NO existe en el NAS.").toString();
-            long archivos = 0, bytes = 0;
-            ArrayList<String> anios = new ArrayList<>();
-            for (FileIdBothDirectoryInformation f : disco.list(CARPETA)) {
-                String n = f.getFileName();
-                if (n.equals(".") || n.equals("..")) continue;
-                if (EnumWithValue.EnumUtils.isSet(f.getFileAttributes(), FileAttributes.FILE_ATTRIBUTE_DIRECTORY)) anios.add(n);
-            }
-            Collections.sort(anios);
-            for (String a : anios) {
-                long[] r = contarDir(disco, CARPETA + "\\" + a);
-                archivos += r[0]; bytes += r[1];
-                sb.append(a).append(":  ").append(r[0]).append(" archivos\n");
-            }
+            long[] todo = contarDir(disco, CARPETA);
+            long archivos = todo[0], bytes = todo[1];
             sb.append("\nTotal: ").append(archivos).append(" archivos (")
               .append(String.format(Locale.US, "%.2f GB", bytes / 1073741824.0)).append(")");
             return sb.toString();
@@ -277,7 +316,8 @@ final class CopiaFotos {
         return conNas(ctx, disco -> {
             for (Item it : viejas) {
                 try {
-                    String d = destinoDe(it);
+                    String d = ctx.getSharedPreferences("fotos", Context.MODE_PRIVATE)
+                        .getString("r_" + it.clave, destinoDe(it));
                     if (disco.fileExists(d)
                         && disco.getFileInformation(d).getStandardInformation().getEndOfFile() == it.tam) {
                         b.items.add(it); b.bytes += it.tam;
@@ -392,7 +432,7 @@ final class CopiaFotos {
     }
 
 
-    // Devuelve: 0 = nada, 1 = persona, 2 = animal
+    // Devuelve: 0 = nada, 1 = persona, 2 = animal, 3 = dudosa
     static int clasificarPersonaOAnimal(Context ctx, Item it) {
         String s = ((it.nombre != null ? it.nombre : "") + " " + (it.origen != null ? it.origen : "")).toLowerCase(java.util.Locale.US);
         if (s.contains("screenshot") || s.contains("captura") || s.contains("screen_")) {
@@ -406,19 +446,22 @@ final class CopiaFotos {
                 long durUs = (durStr != null ? Long.parseLong(durStr) : 2000L) * 1000L;
                 long[] tiempos = new long[]{ durUs / 6, durUs / 2, (durUs * 5) / 6 };
                 int res = 0;
+                int vistos = 0;
                 for (long tUs : tiempos) {
                     android.graphics.Bitmap frame = mmr.getFrameAtTime(tUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
                     if (frame != null) {
                         int c = clasificarBitmap(frame);
                         frame.recycle();
                         if (c == 1) return 1;
+                        vistos++;
                         if (c == 2) res = 2;
+                        else if (c == 3 && res == 0) res = 3;
                     }
                 }
-                return res;
+                return vistos == 0 ? 3 : res;
             } catch (Throwable e) {
                 android.util.Log.e("KULI_FOTOS", "Error video: " + e.getMessage());
-                return 0;
+                return 3;
             } finally {
                 try { mmr.release(); } catch (Throwable ignored) {}
             }
@@ -431,7 +474,7 @@ final class CopiaFotos {
             return clasificarInputImage(img);
         } catch (Throwable e) {
             android.util.Log.e("KULI_FOTOS", "Error MLKit: " + e.getMessage());
-            return 0;
+            return 3;
         }
     }
 
@@ -440,7 +483,7 @@ final class CopiaFotos {
             com.google.mlkit.vision.common.InputImage img = com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0);
             return clasificarInputImage(img);
         } catch (Throwable t) {
-            return 0;
+            return 3;
         }
     }
 
@@ -468,29 +511,20 @@ final class CopiaFotos {
         java.util.List<com.google.mlkit.vision.label.ImageLabel> labels =
             com.google.android.gms.tasks.Tasks.await(labeler.process(img), 8, java.util.concurrent.TimeUnit.SECONDS);
         labeler.close();
-        boolean esPersona = false;
-        boolean esAnimal = false;
+        boolean persona = false, animal = false, duda = false;
+        java.util.List<String> gente = java.util.Arrays.asList("person", "selfie", "baby", "child", "crowd", "smile", "team");
+        java.util.List<String> indicios = java.util.Arrays.asList("hand", "hair", "skin", "eyelash", "mouth", "beard", "dude", "lady");
+        java.util.List<String> bichos = java.util.Arrays.asList("dog", "cat", "bird", "horse", "pet", "puppy", "kitten", "rabbit", "hamster", "turtle");
         for (com.google.mlkit.vision.label.ImageLabel l : labels) {
             String t = l.getText().toLowerCase(java.util.Locale.US);
             float conf = l.getConfidence();
-            if (t.contains("person") || t.contains("human") || t.contains("people") || t.contains("face")
-                || t.contains("selfie") || t.contains("child") || t.contains("baby") || t.contains("man")
-                || t.contains("woman") || t.contains("boy") || t.contains("girl") || t.contains("crowd")
-                || t.contains("mascot") || t.contains("costume") || t.contains("clothing") || t.contains("hand")
-                || t.contains("hair") || t.contains("portrait") || t.contains("smile") || t.contains("dress")
-                || t.contains("suit") || t.contains("hat") || t.contains("glasses") || t.contains("fun")
-                || t.contains("team") || t.contains("community") || t.contains("event") || t.contains("leisure")
-                || t.contains("jeans") || t.contains("shoe") || t.contains("footwear") || t.contains("sitting")) {
-                esPersona = true;
-            }
-            if (conf >= 0.88f && (t.equals("dog") || t.equals("cat") || t.equals("puppy") || t.equals("kitten")
-                || t.equals("bird") || t.equals("horse") || t.equals("rabbit") || t.equals("hamster")
-                || t.equals("turtle") || t.equals("pet"))) {
-                esAnimal = true;
-            }
+            if (gente.contains(t)) { if (conf >= 0.70f) persona = true; else duda = true; }
+            if (bichos.contains(t)) { if (conf >= 0.75f) animal = true; else duda = true; }
+            if (indicios.contains(t)) duda = true;
         }
-        if (esPersona) return 1;
-        return esAnimal ? 2 : 0;
+        if (persona) return 1;
+        if (animal) return 2;
+        return duda ? 3 : 0;
     }
 
     private static boolean esFotoRealDeCamara(Context ctx, Item it) {
