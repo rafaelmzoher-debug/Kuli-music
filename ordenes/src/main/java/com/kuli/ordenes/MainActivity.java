@@ -1213,7 +1213,7 @@ public class MainActivity extends Activity {
 
     // V237: «Papelera» guarda fotos sueltas y NO es una orden: se salta en todas las listas
     private File[] carpetasOrden() {
-        return raiz.listFiles((x, n) -> !n.equals("Papelera"));
+        return raiz.listFiles((x, n) -> !n.equals("Papelera") && !n.startsWith(".")); // V254: las carpetas ocultas no son órdenes
     }
 
     private ArrayList<Resumen> listarOrdenes() {
