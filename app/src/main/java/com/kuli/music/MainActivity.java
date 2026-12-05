@@ -1716,6 +1716,7 @@ public class MainActivity extends Activity {
 
     private void subirAutomatico(final ArrayList<Uri> uris, final java.util.function.Consumer<Uri> alSubir) {
         dedupSoloCarpeta = false; // V369
+        diag("Subida por estilo: " + uris.size() + " canciones (la lanza " + new Throwable().getStackTrace()[1].getMethodName() + ")"); // V370: queda apuntado quién la lanza
         aviso("Reconociendo " + uris.size() + " canciones…");
         new Thread(() -> {
             final LinkedHashMap<String, ArrayList<Uri>> porEstilo = new LinkedHashMap<>();
@@ -4285,6 +4286,7 @@ public class MainActivity extends Activity {
                     }
                     return null;
                 });
+                diag("Subida a «" + estilo + "»: " + hechas[0] + " subidas, " + repetidas[0] + " ya estaban, " + fallos.size() + " fallos"); // V370
                 runOnUiThread(() -> {
                     String rep = repetidas[0] == 0 ? "" : " · " + repetidas[0] + " ya estaban (no se repiten)";
                     if (fallos.isEmpty()) {
