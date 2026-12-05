@@ -5117,7 +5117,8 @@ public class MainActivity extends Activity {
             "💃 Solo Sesión Flamenkito",
             "🆕 Solo Sesión Novedades 2026",
             "🌴 Solo Sesión Latino / Dance",
-            "📁 3 canciones de CADA CARPETA (" + todas.size() + " temas)"
+            "📁 3 canciones de CADA CARPETA (" + todas.size() + " temas)",
+            "📂 Elegir UNA carpeta (Spotify, estilos…)"
         };
         aviso("🎧 Mirando el estilo de " + todas.size() + " canciones… (la primera vez tarda un poco, luego es al instante)");
         final java.util.ArrayList<java.io.File> todasF = todas;
@@ -5142,6 +5143,7 @@ public class MainActivity extends Activity {
             if (todas.size() < antesDj) diag("DJ: " + (antesDj - todas.size()) + " repetidas ignoradas de " + antesDj);
         } catch (Throwable ignorarDj) { }
         new AlertDialog.Builder(this).setTitle("🎧 Modo DJ · Selección de Sesión").setItems(modos, (d, which) -> {
+            if (which == 6) { elegirCarpetaDj(todas); return; } // V372
             java.util.ArrayList<java.io.File> sel = new java.util.ArrayList<>();
             modoDjBloques3 = (which == 0 || which == 5);
             if (which == 0 || which == 5) {
@@ -5216,6 +5218,44 @@ public class MainActivity extends Activity {
             indiceDj = 0;
             modoDjActivo = true;
             aviso(modoDjBloques3 ? (which == 5 ? "🎧 DJ: 3 temas de cada carpeta iniciado" : "🎧 DJ Elegante: 3 temas por estilo iniciado") : "🎧 Sesión DJ iniciada (" + colaDj.size() + " temas)");
+            reproducirConFundidoDj(colaDj.get(0));
+        }).setNegativeButton("Cancelar", null).show();
+    }
+
+    // V372: elegir una sola carpeta (por ejemplo una lista de Spotify) y ponerla en modo DJ, sin repetir y con lo no oído primero
+    private void elegirCarpetaDj(final java.util.ArrayList<java.io.File> todas) {
+        final java.util.TreeMap<String, java.util.ArrayList<java.io.File>> porCarpeta = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (java.io.File f : todas) {
+            java.io.File pa = f.getParentFile();
+            if (pa == null) continue;
+            String ruta = pa.getAbsolutePath();
+            String et = (ruta.contains("/Spotify") ? "🎧 " : "📁 ") + pa.getName();
+            if (porCarpeta.containsKey(et) && !porCarpeta.get(et).get(0).getParent().equals(ruta)) et = et + " (" + (pa.getParentFile() != null ? pa.getParentFile().getName() : "") + ")";
+            java.util.ArrayList<java.io.File> l = porCarpeta.get(et);
+            if (l == null) { l = new java.util.ArrayList<>(); porCarpeta.put(et, l); }
+            l.add(f);
+        }
+        if (porCarpeta.isEmpty()) { aviso("No hay carpetas con música"); return; }
+        final java.util.ArrayList<String> claves = new java.util.ArrayList<>(porCarpeta.keySet());
+        String[] items = new String[claves.size()];
+        for (int i = 0; i < items.length; i++) items[i] = claves.get(i) + "  (" + porCarpeta.get(claves.get(i)).size() + ")";
+        new AlertDialog.Builder(this).setTitle("📂 ¿Qué carpeta quieres escuchar?").setItems(items, (dl, idx) -> {
+            java.util.ArrayList<java.io.File> sel = new java.util.ArrayList<>(porCarpeta.get(claves.get(idx)));
+            java.security.SecureRandom rng = new java.security.SecureRandom();
+            java.util.HashSet<String> oidas = new java.util.HashSet<>();
+            for (String x : getSharedPreferences("kuli_historial_dj", MODE_PRIVATE).getString("recientes", "").split("\n")) if (!x.isEmpty()) oidas.add(x);
+            java.util.ArrayList<java.io.File> nuevas = new java.util.ArrayList<>(), vistas = new java.util.ArrayList<>();
+            for (java.io.File x : sel) { if (oidas.contains(android.net.Uri.fromFile(x).toString())) vistas.add(x); else nuevas.add(x); }
+            java.util.Collections.shuffle(nuevas, rng);
+            java.util.Collections.shuffle(vistas, rng);
+            sel.clear(); sel.addAll(nuevas); sel.addAll(vistas);
+            modoDjBloques3 = false;
+            aleatorio = false;
+            repetir = true;
+            colaDj = sel;
+            indiceDj = 0;
+            modoDjActivo = true;
+            aviso("🎧 " + claves.get(idx) + " · " + sel.size() + " temas");
             reproducirConFundidoDj(colaDj.get(0));
         }).setNegativeButton("Cancelar", null).show();
     }
