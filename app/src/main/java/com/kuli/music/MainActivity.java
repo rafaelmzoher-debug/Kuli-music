@@ -1070,8 +1070,12 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private volatile boolean dedupSoloCarpeta = false; // V369: la subida de Spotify solo mira repetidas dentro de la MISMA carpeta
+
     private void subirCarpetasSpotify(final ArrayList<Map.Entry<String, ArrayList<Uri>>> cola, final int i) {
+        dedupSoloCarpeta = true;
         if (i >= cola.size()) {
+            dedupSoloCarpeta = false;
             runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("✅ Spotify en el NAS")
                 .setMessage(cola.size() + " carpetas procesadas. Búscalas en la pestaña Biblioteca/NAS.")
                 .setPositiveButton("OK", null).show());
@@ -1711,6 +1715,7 @@ public class MainActivity extends Activity {
     }
 
     private void subirAutomatico(final ArrayList<Uri> uris, final java.util.function.Consumer<Uri> alSubir) {
+        dedupSoloCarpeta = false; // V369
         aviso("Reconociendo " + uris.size() + " canciones…");
         new Thread(() -> {
             final LinkedHashMap<String, ArrayList<Uri>> porEstilo = new LinkedHashMap<>();
@@ -4248,7 +4253,10 @@ public class MainActivity extends Activity {
                     if (!disco.folderExists(dir)) disco.mkdir(dir);
                     // Canciones que ya hay en cualquier carpeta del NAS (para no duplicar).
                     java.util.HashSet<String> existentes = new java.util.HashSet<>();
-                    for (var f : disco.list("KULI MUSIC")) {
+                    if (dedupSoloCarpeta) {
+                        for (var g : disco.list(dir))
+                            if ((g.getFileAttributes() & 0x10L) == 0) existentes.add(claveNombre(g.getFileName()));
+                    } else for (var f : disco.list("KULI MUSIC")) {
                         String n = f.getFileName();
                         if (n.equals(".") || n.equals("..") || n.equalsIgnoreCase("Revisión")) continue;
                         if ((f.getFileAttributes() & 0x10L) != 0) {
