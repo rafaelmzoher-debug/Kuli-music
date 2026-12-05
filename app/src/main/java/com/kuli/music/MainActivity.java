@@ -5134,6 +5134,13 @@ public class MainActivity extends Activity {
     }
 
     private void mostrarMenuDj(String[] modos, final java.util.ArrayList<java.io.File> todas) {
+        // V371: si la misma canción está en dos carpetas (mismo título y artista), solo entra una vez en la sesión. No se borra nada.
+        try {
+            final java.util.HashSet<String> vistosDj = new java.util.HashSet<>();
+            final int antesDj = todas.size();
+            todas.removeIf(f -> !vistosDj.add(claveNombre(f.getName())));
+            if (todas.size() < antesDj) diag("DJ: " + (antesDj - todas.size()) + " repetidas ignoradas de " + antesDj);
+        } catch (Throwable ignorarDj) { }
         new AlertDialog.Builder(this).setTitle("🎧 Modo DJ · Selección de Sesión").setItems(modos, (d, which) -> {
             java.util.ArrayList<java.io.File> sel = new java.util.ArrayList<>();
             modoDjBloques3 = (which == 0 || which == 5);
