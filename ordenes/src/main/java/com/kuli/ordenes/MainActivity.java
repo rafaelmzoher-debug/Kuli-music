@@ -862,7 +862,7 @@ public class MainActivity extends Activity {
         p.setOrientation(LinearLayout.VERTICAL);
         p.setPadding(dp(20), dp(36), dp(20), dp(12));
 
-        TextView t = texto("KULI ÓRDENES", 24, DORADO, true);
+        TextView t = texto("CIRCET ÓRDENES", 24, DORADO, true);
         t.setGravity(Gravity.CENTER);
         LinearLayout cabecera = new LinearLayout(this);
         cabecera.setGravity(Gravity.CENTER);
