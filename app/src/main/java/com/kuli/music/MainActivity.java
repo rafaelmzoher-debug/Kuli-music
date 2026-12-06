@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
     public static MainActivity instanciaActiva;
     private static final int PICK_AUDIO = 100;
     private static final int PICK_SUBIR = 101;
+    private static final int PICK_VIDEO_TELE = 105;
     private static final int PICK_CARPETA = 102, PICK_DESCARGAS = 104;
     static MainActivity instancia;
     private static final String NAS_IP_DEFECTO = "192.168.1.46";
@@ -517,6 +518,14 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lpRadio = new LinearLayout.LayoutParams(-1, -2);
         lpRadio.topMargin = dp(2);
         pantalla.addView(filaMedios, lpRadio);
+        // V374: enviar vídeos del móvil a la tele (DLNA)
+        TextView castBtn = texto("📤  Enviar vídeo a la tele", 13, DORADO);
+        castBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
+        castBtn.setOnClickListener(v -> { if (castServidor != null && castTele != null) controlTele(); else enviarATele(); });
+        LinearLayout filaCast = new LinearLayout(this);
+        filaCast.setGravity(Gravity.CENTER_HORIZONTAL);
+        filaCast.addView(castBtn);
+        pantalla.addView(filaCast, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout filaAjustes = new LinearLayout(this);
         filaAjustes.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -816,6 +825,10 @@ public class MainActivity extends Activity {
             getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
             getSharedPreferences("kuli_prefs", MODE_PRIVATE).edit().putString("prism_uri", tree.toString()).apply();
             aviso("Carpeta Prism autorizada. Pulsa ahora Pasar nuevas a MP3.");
+            return;
+        }
+        if (requestCode == PICK_VIDEO_TELE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            buscarTeles(data.getData());
             return;
         }
         if (requestCode == PICK_SUBIR && resultCode == RESULT_OK && data != null) {
@@ -4163,6 +4176,184 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    // ---------- V374: enviar vídeo a la tele ----------
+    private CastDlna.Servidor castServidor;
+    private CastDlna.Tele castTele;
+    private PowerManager.WakeLock castLock;
+    private boolean castPausado = false;
+
+    private void enviarATele() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.setType("video/*");
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(i, PICK_VIDEO_TELE);
+    }
+
+    private void buscarTeles(final Uri uri) {
+        aviso("Buscando tu tele en la wifi…");
+        new Thread(() -> {
+            final ArrayList<CastDlna.Tele> teles = CastDlna.buscar(4500);
+            runOnUiThread(() -> {
+                if (teles.isEmpty()) {
+                    new AlertDialog.Builder(this).setTitle("📺 No encuentro la tele")
+                        .setMessage("Comprueba:\n1. La tele está encendida.\n2. El móvil y la tele están en la misma wifi (no en datos móviles).\n3. Que la tele deje recibir contenido de otros aparatos (en Samsung: Ajustes → General → Administrador de dispositivos externos → Ajustes de Smart View / Compartir).")
+                        .setPositiveButton("REINTENTAR", (d, w) -> buscarTeles(uri))
+                        .setNegativeButton("CERRAR", null).show();
+                    return;
+                }
+                if (teles.size() == 1) { lanzarEnTele(teles.get(0), uri); return; }
+                String[] nombres = new String[teles.size()];
+                for (int k = 0; k < nombres.length; k++) nombres[k] = teles.get(k).nombre;
+                new AlertDialog.Builder(this).setTitle("📺 ¿A qué tele?")
+                    .setItems(nombres, (d, k) -> lanzarEnTele(teles.get(k), uri))
+                    .setNegativeButton("CANCELAR", null).show();
+            });
+        }).start();
+    }
+
+    private CastDlna.Fuente fuenteDeUri(final Uri uri) {
+        long tam = -1;
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) tam = c.getLong(0);
+        } catch (Exception ignorar) { }
+        if (tam <= 0) {
+            try (android.os.ParcelFileDescriptor p = getContentResolver().openFileDescriptor(uri, "r")) {
+                if (p != null) tam = p.getStatSize();
+            } catch (Exception ignorar) { }
+        }
+        final long tamano = tam;
+        String t0 = getContentResolver().getType(uri);
+        final String tipo = (t0 == null || !t0.startsWith("video/")) ? "video/mp4" : t0;
+        final String nombre = nombreDeUri(uri);
+        return new CastDlna.Fuente() {
+            @Override public long tamano() { return tamano; }
+            @Override public String tipo() { return tipo; }
+            @Override public String nombre() { return nombre; }
+            @Override public InputStream abrir(long desde) throws java.io.IOException {
+                final android.os.ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(uri, "r");
+                if (pfd == null) throw new java.io.IOException("No se puede abrir el vídeo");
+                final java.io.FileInputStream fis = new java.io.FileInputStream(pfd.getFileDescriptor());
+                fis.getChannel().position(desde);
+                return new java.io.FilterInputStream(fis) {
+                    @Override public void close() throws java.io.IOException {
+                        try { super.close(); } finally { pfd.close(); }
+                    }
+                };
+            }
+        };
+    }
+
+    private void pararCast(boolean avisarATele) {
+        final CastDlna.Tele t = castTele;
+        if (castServidor != null) { castServidor.parar(); castServidor = null; }
+        castTele = null;
+        castPausado = false;
+        try { if (castLock != null && castLock.isHeld()) castLock.release(); } catch (Exception ignorar) { }
+        castLock = null;
+        if (avisarATele && t != null) {
+            new Thread(() -> { try { CastDlna.parar(t); } catch (Exception ignorar) { } }).start();
+        }
+    }
+
+    private void lanzarEnTele(final CastDlna.Tele tele, final Uri uri) {
+        final String ip = CastDlna.ipLocal();
+        if (ip == null) { aviso("El móvil no está en una wifi"); return; }
+        aviso("Enviando a " + tele.nombre + "…");
+        new Thread(() -> {
+            try {
+                final CastDlna.Fuente f = fuenteDeUri(uri);
+                if (f.tamano() <= 0) throw new java.io.IOException("No puedo leer el tamaño de ese vídeo");
+                pararCast(false);
+                castServidor = new CastDlna.Servidor(f);
+                castTele = tele;
+                castPausado = false;
+                try {
+                    PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                    castLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kuli:cast");
+                    castLock.acquire(4 * 60 * 60 * 1000L);
+                } catch (Exception ignorar) { }
+                String url = "http://" + ip + ":" + castServidor.puerto + castServidor.ruta;
+                CastDlna.poner(tele, url, f.nombre() == null ? "Vídeo" : f.nombre(), f.tipo());
+                runOnUiThread(() -> controlTele());
+            } catch (final Throwable t) {
+                android.util.Log.e("KULI_CAST", "Enviar a la tele", t);
+                pararCast(false);
+                runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("📺 No se ha podido enviar")
+                    .setMessage(String.valueOf(t.getMessage()) + "\n\nPrueba con otro vídeo (mejor .mp4) o comprueba la wifi.")
+                    .setPositiveButton("OK", null).show());
+            }
+        }).start();
+    }
+
+    private Button botonCast(String texto, View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(texto);
+        b.setAllCaps(false);
+        b.setTextSize(16);
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    private void accionTele(final java.util.concurrent.Callable<String> accion) {
+        new Thread(() -> {
+            try {
+                final String m = accion.call();
+                if (m != null) runOnUiThread(() -> aviso(m));
+            } catch (final Exception e) {
+                runOnUiThread(() -> aviso("La tele no lo ha aceptado: " + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void controlTele() {
+        final CastDlna.Tele tele = castTele;
+        if (tele == null) { enviarATele(); return; }
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(16), dp(8), dp(16), 0);
+        c.addView(texto("Se está viendo en: " + tele.nombre + "\nDeja abierta KULI MUSIC mientras dure el vídeo.", 13, GRIS));
+        final Button pausa = botonCast(castPausado ? "▶  Seguir" : "❚❚  Pausa", null);
+        pausa.setOnClickListener(v -> accionTele(() -> {
+            if (castPausado) CastDlna.seguir(tele); else CastDlna.pausa(tele);
+            castPausado = !castPausado;
+            runOnUiThread(() -> pausa.setText(castPausado ? "▶  Seguir" : "❚❚  Pausa"));
+            return null;
+        }));
+        c.addView(pausa);
+        LinearLayout salto = new LinearLayout(this);
+        Button atras = botonCast("⏪ 30 s", v -> accionTele(() -> {
+            long p = CastDlna.posicion(tele);
+            if (p < 0) return "La tele no dice en qué minuto va";
+            CastDlna.irA(tele, Math.max(0, p - 30));
+            return null;
+        }));
+        Button adelante = botonCast("30 s ⏩", v -> accionTele(() -> {
+            long p = CastDlna.posicion(tele);
+            if (p < 0) return "La tele no dice en qué minuto va";
+            CastDlna.irA(tele, p + 30);
+            return null;
+        }));
+        salto.addView(atras, new LinearLayout.LayoutParams(0, -2, 1f));
+        salto.addView(adelante, new LinearLayout.LayoutParams(0, -2, 1f));
+        c.addView(salto);
+        LinearLayout vol = new LinearLayout(this);
+        Button menos = botonCast("🔉 Volumen −", v -> accionTele(() -> {
+            int a = CastDlna.volumen(tele);
+            return "Volumen " + CastDlna.ponerVolumen(tele, (a < 0 ? 20 : a) - 5);
+        }));
+        Button mas = botonCast("🔊 Volumen +", v -> accionTele(() -> {
+            int a = CastDlna.volumen(tele);
+            return "Volumen " + CastDlna.ponerVolumen(tele, (a < 0 ? 20 : a) + 5);
+        }));
+        vol.addView(menos, new LinearLayout.LayoutParams(0, -2, 1f));
+        vol.addView(mas, new LinearLayout.LayoutParams(0, -2, 1f));
+        c.addView(vol);
+        new AlertDialog.Builder(this).setTitle("📺 Enviando a la tele").setView(c)
+            .setPositiveButton("OTRO VÍDEO", (d, w) -> enviarATele())
+            .setNeutralButton("⏹ DETENER", (d, w) -> { pararCast(true); aviso("Detenido"); })
+            .setNegativeButton("CERRAR", null).show();
+    }
+
     private String nombreDeUri(Uri uri) {
         String nombre = null;
         // V366: los archivos del móvil (file://) no dan nombre por el Cursor: antes se subían como «cancion_123…». Ahora llevan su nombre real.
@@ -5658,4 +5849,309 @@ public class MainActivity extends Activity {
         return inSampleSize;
     }
 
+}
+
+// V374: enviar vídeos del móvil a la tele por la wifi (DLNA/UPnP), sin publicidad ni cuentas.
+final class CastDlna {
+    static final class Tele {
+        String nombre, avUrl, rcUrl, avTipo, rcTipo;
+        @Override public String toString() { return nombre; }
+    }
+
+    interface Fuente {
+        long tamano();
+        String tipo();
+        String nombre();
+        java.io.InputStream abrir(long desde) throws java.io.IOException;
+    }
+
+    // ---------- Buscar teles en la red ----------
+    static java.util.ArrayList<Tele> buscar(int milis) {
+        java.util.ArrayList<Tele> res = new java.util.ArrayList<>();
+        java.util.LinkedHashSet<String> sitios = new java.util.LinkedHashSet<>();
+        java.net.DatagramSocket s = null;
+        try {
+            s = new java.net.DatagramSocket();
+            s.setSoTimeout(700);
+            String[] objetivos = {"urn:schemas-upnp-org:device:MediaRenderer:1", "urn:schemas-upnp-org:service:AVTransport:1", "ssdp:all"};
+            java.net.InetAddress grupo = java.net.InetAddress.getByName("239.255.255.250");
+            long fin = System.currentTimeMillis() + milis;
+            long proximoEnvio = 0;
+            int envios = 0;
+            byte[] buf = new byte[4096];
+            while (System.currentTimeMillis() < fin) {
+                if (System.currentTimeMillis() >= proximoEnvio && envios < 3) {
+                    for (String st : objetivos) {
+                        String m = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 2\r\nST: " + st + "\r\n\r\n";
+                        byte[] b = m.getBytes("UTF-8");
+                        try { s.send(new java.net.DatagramPacket(b, b.length, grupo, 1900)); } catch (Exception ignorar) { }
+                    }
+                    envios++;
+                    proximoEnvio = System.currentTimeMillis() + 1200;
+                }
+                try {
+                    java.net.DatagramPacket p = new java.net.DatagramPacket(buf, buf.length);
+                    s.receive(p);
+                    String txt = new String(p.getData(), 0, p.getLength(), "UTF-8");
+                    for (String linea : txt.split("\r?\n")) {
+                        if (linea.regionMatches(true, 0, "LOCATION:", 0, 9)) sitios.add(linea.substring(9).trim());
+                    }
+                } catch (java.net.SocketTimeoutException ignorar) { }
+            }
+        } catch (Exception e) {
+            android.util.Log.e("KULI_CAST", "Buscando teles", e);
+        } finally {
+            if (s != null) try { s.close(); } catch (Exception ignorar) { }
+        }
+        java.util.HashSet<String> nombresVistos = new java.util.HashSet<>();
+        for (String loc : sitios) {
+            Tele t = leerDescripcion(loc);
+            if (t != null && nombresVistos.add(t.nombre + "|" + t.avUrl)) res.add(t);
+        }
+        return res;
+    }
+
+    private static String etiqueta(String xml, String nombre) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("<" + nombre + ">\\s*(.*?)\\s*</" + nombre + ">", java.util.regex.Pattern.DOTALL).matcher(xml);
+        return m.find() ? m.group(1) : null;
+    }
+
+    // Lee la ficha de un aparato de la red. Devuelve null si no sirve para reproducir vídeo.
+    static Tele leerDescripcion(String loc) {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(loc).openConnection();
+            c.setConnectTimeout(3000);
+            c.setReadTimeout(3000);
+            String xml = leer(c.getInputStream());
+            Tele t = new Tele();
+            String fn = etiqueta(xml, "friendlyName");
+            t.nombre = fn == null ? "Tele" : desescapar(fn);
+            java.net.URL base = new java.net.URL(loc);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("<service>(.*?)</service>", java.util.regex.Pattern.DOTALL).matcher(xml);
+            while (m.find()) {
+                String bloque = m.group(1);
+                String tipo = etiqueta(bloque, "serviceType");
+                String ctrl = etiqueta(bloque, "controlURL");
+                if (tipo == null || ctrl == null) continue;
+                String url = new java.net.URL(base, ctrl).toString();
+                if (tipo.contains("AVTransport")) { t.avUrl = url; t.avTipo = tipo; }
+                else if (tipo.contains("RenderingControl")) { t.rcUrl = url; t.rcTipo = tipo; }
+            }
+            return t.avUrl == null ? null : t;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String leer(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] b = new byte[4096];
+        int n;
+        while ((n = in.read(b)) != -1) o.write(b, 0, n);
+        in.close();
+        return new String(o.toByteArray(), "UTF-8");
+    }
+
+    static String escapar(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;");
+    }
+
+    static String desescapar(String s) {
+        return s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&");
+    }
+
+    // ---------- Órdenes a la tele (SOAP) ----------
+    static String soap(String url, String tipo, String accion, String args) throws java.io.IOException {
+        String cuerpo = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+            + "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+            + "<s:Body><u:" + accion + " xmlns:u=\"" + tipo + "\">" + args + "</u:" + accion + "></s:Body></s:Envelope>";
+        byte[] datos = cuerpo.getBytes("UTF-8");
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(4000);
+        c.setReadTimeout(8000);
+        c.setRequestMethod("POST");
+        c.setDoOutput(true);
+        c.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
+        c.setRequestProperty("SOAPACTION", "\"" + tipo + "#" + accion + "\"");
+        c.setFixedLengthStreamingMode(datos.length);
+        try (java.io.OutputStream o = c.getOutputStream()) { o.write(datos); }
+        int cod = c.getResponseCode();
+        java.io.InputStream in = cod >= 400 ? c.getErrorStream() : c.getInputStream();
+        String r = in == null ? "" : leer(in);
+        if (cod >= 400) throw new java.io.IOException("La tele respondió " + cod + (r.contains("<errorDescription>") ? ": " + etiqueta(r, "errorDescription") : ""));
+        return r;
+    }
+
+    static void poner(Tele t, String url, String titulo, String tipoVideo) throws java.io.IOException {
+        try { soap(t.avUrl, t.avTipo, "Stop", "<InstanceID>0</InstanceID>"); } catch (Exception ignorar) { }
+        String didl = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">"
+            + "<item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>" + escapar(titulo) + "</dc:title><upnp:class>object.item.videoItem</upnp:class>"
+            + "<res protocolInfo=\"http-get:*:" + tipoVideo + ":DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000\">" + escapar(url) + "</res></item></DIDL-Lite>";
+        soap(t.avUrl, t.avTipo, "SetAVTransportURI",
+            "<InstanceID>0</InstanceID><CurrentURI>" + escapar(url) + "</CurrentURI><CurrentURIMetaData>" + escapar(didl) + "</CurrentURIMetaData>");
+        soap(t.avUrl, t.avTipo, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
+    }
+
+    static void seguir(Tele t) throws java.io.IOException { soap(t.avUrl, t.avTipo, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>"); }
+    static void pausa(Tele t) throws java.io.IOException { soap(t.avUrl, t.avTipo, "Pause", "<InstanceID>0</InstanceID>"); }
+    static void parar(Tele t) throws java.io.IOException { soap(t.avUrl, t.avTipo, "Stop", "<InstanceID>0</InstanceID>"); }
+
+    static String hms(long seg) {
+        if (seg < 0) seg = 0;
+        return String.format(java.util.Locale.US, "%d:%02d:%02d", seg / 3600, (seg % 3600) / 60, seg % 60);
+    }
+
+    static long aSegundos(String hms) {
+        try {
+            String[] p = hms.trim().split("[:.]");
+            return Long.parseLong(p[0]) * 3600 + Long.parseLong(p[1]) * 60 + Long.parseLong(p[2]);
+        } catch (Exception e) { return -1; }
+    }
+
+    static void irA(Tele t, long seg) throws java.io.IOException {
+        soap(t.avUrl, t.avTipo, "Seek", "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>" + hms(seg) + "</Target>");
+    }
+
+    // Segundo en el que va el vídeo (o -1 si la tele no lo dice).
+    static long posicion(Tele t) {
+        try {
+            String r = soap(t.avUrl, t.avTipo, "GetPositionInfo", "<InstanceID>0</InstanceID>");
+            String rel = etiqueta(r, "RelTime");
+            return rel == null ? -1 : aSegundos(rel);
+        } catch (Exception e) { return -1; }
+    }
+
+    static int volumen(Tele t) {
+        if (t.rcUrl == null) return -1;
+        try {
+            String r = soap(t.rcUrl, t.rcTipo, "GetVolume", "<InstanceID>0</InstanceID><Channel>Master</Channel>");
+            return Integer.parseInt(etiqueta(r, "CurrentVolume").trim());
+        } catch (Exception e) { return -1; }
+    }
+
+    static int ponerVolumen(Tele t, int v) throws java.io.IOException {
+        if (t.rcUrl == null) throw new java.io.IOException("Esta tele no deja cambiar el volumen desde el móvil");
+        v = Math.max(0, Math.min(100, v));
+        soap(t.rcUrl, t.rcTipo, "SetVolume", "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>" + v + "</DesiredVolume>");
+        return v;
+    }
+
+    // ---------- Servidor: la tele pide el vídeo al móvil por la wifi ----------
+    static String ipLocal() {
+        String mejor = null;
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> ifs = java.net.NetworkInterface.getNetworkInterfaces();
+            while (ifs.hasMoreElements()) {
+                java.net.NetworkInterface ni = ifs.nextElement();
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                java.util.Enumeration<java.net.InetAddress> as = ni.getInetAddresses();
+                while (as.hasMoreElements()) {
+                    java.net.InetAddress a = as.nextElement();
+                    if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) {
+                        if (ni.getName().startsWith("wlan")) return a.getHostAddress();
+                        if (mejor == null) mejor = a.getHostAddress();
+                    }
+                }
+            }
+        } catch (Exception ignorar) { }
+        return mejor;
+    }
+
+    static final class Servidor {
+        private final java.net.ServerSocket ss;
+        private final Fuente fuente;
+        private volatile boolean activo = true;
+        final int puerto;
+        final String ruta;
+
+        Servidor(Fuente f) throws java.io.IOException {
+            fuente = f;
+            ss = new java.net.ServerSocket(0);
+            puerto = ss.getLocalPort();
+            String n = f.nombre() == null ? "" : f.nombre();
+            int p = n.lastIndexOf('.');
+            String ext = (p >= 0 && n.length() - p <= 6) ? n.substring(p).replaceAll("[^A-Za-z0-9.]", "") : ".mp4";
+            ruta = "/video" + ext;
+            Thread hilo = new Thread(() -> {
+                while (activo) {
+                    try {
+                        final java.net.Socket c = ss.accept();
+                        new Thread(() -> atender(c)).start();
+                    } catch (Exception e) { break; }
+                }
+            });
+            hilo.setDaemon(true);
+            hilo.start();
+        }
+
+        void parar() {
+            activo = false;
+            try { ss.close(); } catch (Exception ignorar) { }
+        }
+
+        private void atender(java.net.Socket c) {
+            try {
+                c.setSoTimeout(30000);
+                java.io.InputStream in = c.getInputStream();
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(in, "ISO-8859-1"));
+                String linea = r.readLine();
+                if (linea == null) return;
+                String[] partes = linea.split(" ");
+                String metodo = partes[0];
+                long desde = 0, hasta = -1;
+                boolean pideRango = false;
+                String h;
+                while ((h = r.readLine()) != null && !h.isEmpty()) {
+                    if (h.regionMatches(true, 0, "Range:", 0, 6)) {
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("bytes=(\\d*)-(\\d*)").matcher(h);
+                        if (m.find()) {
+                            pideRango = true;
+                            if (!m.group(1).isEmpty()) desde = Long.parseLong(m.group(1));
+                            if (!m.group(2).isEmpty()) hasta = Long.parseLong(m.group(2));
+                            if (m.group(1).isEmpty() && !m.group(2).isEmpty()) { // últimos N bytes
+                                desde = Math.max(0, fuente.tamano() - Long.parseLong(m.group(2)));
+                                hasta = -1;
+                            }
+                        }
+                    }
+                }
+                long total = fuente.tamano();
+                if (hasta < 0 || hasta >= total) hasta = total - 1;
+                java.io.OutputStream out = new java.io.BufferedOutputStream(c.getOutputStream(), 65536);
+                if (desde >= total) {
+                    out.write(("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */" + total + "\r\nConnection: close\r\n\r\n").getBytes("ISO-8859-1"));
+                    out.flush();
+                    return;
+                }
+                long largo = hasta - desde + 1;
+                StringBuilder sb = new StringBuilder();
+                sb.append(pideRango ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
+                sb.append("Content-Type: ").append(fuente.tipo()).append("\r\n");
+                sb.append("Content-Length: ").append(largo).append("\r\n");
+                sb.append("Accept-Ranges: bytes\r\n");
+                if (pideRango) sb.append("Content-Range: bytes ").append(desde).append('-').append(hasta).append('/').append(total).append("\r\n");
+                sb.append("transferMode.dlna.org: Streaming\r\n");
+                sb.append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n");
+                sb.append("Connection: close\r\n\r\n");
+                out.write(sb.toString().getBytes("ISO-8859-1"));
+                if (!"HEAD".equalsIgnoreCase(metodo)) {
+                    try (java.io.InputStream v = fuente.abrir(desde)) {
+                        byte[] buf = new byte[65536];
+                        long falta = largo;
+                        while (falta > 0) {
+                            int n = v.read(buf, 0, (int) Math.min(buf.length, falta));
+                            if (n < 0) break;
+                            out.write(buf, 0, n);
+                            falta -= n;
+                        }
+                    }
+                }
+                out.flush();
+            } catch (Exception ignorar) {
+                // la tele cierra la conexión muchas veces al saltar de minuto: es normal
+            } finally {
+                try { c.close(); } catch (Exception ignorar) { }
+            }
+        }
+    }
 }
