@@ -2149,6 +2149,12 @@ public class MainActivity extends Activity {
         lh.leftMargin = dp(8);
         fila4.addView(his, lh);
         p.addView(fila4, margen(-1, -2, 8));
+        // V255: añadir de golpe los 3 routers de las fotos de las cajas (una sola vez)
+        if (!getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos3_routers", false)) {
+            Button r3 = boton("➕  Añadir 3 routers de las fotos", true);
+            r3.setOnClickListener(v -> anadirTresRoutersFotos());
+            p.addView(r3, margen(-1, dp(46), 8));
+        }
 
         if (items.isEmpty()) {
             TextView v = texto("El almacén está vacío.\nEscanea el código de una caja para añadirla.", 14, GRIS, false);
@@ -2273,6 +2279,31 @@ public class MainActivity extends Activity {
                 aviso("✓ Añadido al almacén");
                 escanearSeguido();
             }).setNegativeButton("TERMINAR", (d, w) -> mostrarAlmacen()).show();
+    }
+
+    // V255: los 3 routers de las fotos (Código Logístico 00412967). Cada serie solo entra una vez.
+    private void anadirTresRoutersFotos() {
+        final String[] series = {"88FEB67031A0", "88FEB66F0D00", "88FEB66F70E0"};
+        final String clave = "00412967";
+        new AlertDialog.Builder(this).setTitle("➕ 3 routers de las fotos")
+            .setMessage("Material: " + Almacen.nombreConocido(clave) + " (" + clave + ")\n\n"
+                + "1) " + series[0] + "\n2) " + series[1] + "\n3) " + series[2]
+                + "\n\nLos que ya estén contados no se repiten.")
+            .setPositiveButton("AÑADIR", (d, w) -> {
+                int nuevas = 0, repetidas = 0;
+                for (String sr : series) {
+                    if (almacen.buscarPorRaw(sr) != null) { repetidas++; continue; }
+                    Almacen.Item it = almacen.buscar(clave);
+                    if (it == null) almacen.crear(clave, Almacen.nombreConocido(clave), sr);
+                    else almacen.sumar(clave, sr);
+                    Almacen.Item n = almacen.buscar(clave);
+                    pila("ENTRA", "", clave, n != null ? n.nombre : clave, sr);
+                    nuevas++;
+                }
+                getSharedPreferences("ordenes", MODE_PRIVATE).edit().putBoolean("fotos3_routers", true).apply();
+                aviso("✓ Añadidos " + nuevas + (repetidas > 0 ? " · " + repetidas + " ya estaban" : ""));
+                mostrarAlmacen();
+            }).setNegativeButton("AHORA NO", null).show();
     }
 
     private void anadirAMano() {
