@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
     private final int TARJETA = Color.rgb(12, 74, 146);
 
     private File raiz;
-    private File ordenes; // V257: todas las carpetas de órdenes juntas en «Almacen de Rafa/Ordenes»
+    private File carpetaOrdenes; // V257: todas las carpetas de órdenes juntas en «Almacen de Rafa/Ordenes»
     private FrameLayout contenido;
     private String ordenAbierta = null;       // null = pantalla de inicio
     private String ultOrden = "", ultNota = "";
@@ -96,7 +96,7 @@ public class MainActivity extends Activity {
         if (!nueva.exists() && vieja.exists()) vieja.renameTo(nueva); // pasa lo que ya tenías a la carpeta nueva
         raiz = (nueva.exists() || nueva.mkdirs()) ? nueva : vieja;
         almacen = new Almacen(raiz);
-        ordenes = new File(raiz, "Ordenes");
+        carpetaOrdenes = new File(raiz, "Ordenes");
         migrarOrdenes();
         Almacen.alFallar = msg -> runOnUiThread(() -> avisoLargo(msg)); // V223
         contenido = new FrameLayout(this);
@@ -362,7 +362,7 @@ public class MainActivity extends Activity {
                     File[] fs = od.listFiles();
                     if (fs == null) continue;
                     for (File b : fs) {
-                        File orig = new File(new File(ordenes, od.getName()), b.getName());
+                        File orig = new File(new File(carpetaOrdenes, od.getName()), b.getName());
                         if (!orig.exists()) { copiarArchivo(b, orig); restauradas++; }
                     }
                 }
@@ -386,7 +386,7 @@ public class MainActivity extends Activity {
                 if (planos != null) for (File pb : planos) {
                     String pn = pb.getName();
                     int k = pn.lastIndexOf("__");
-                    File orig = new File(new File(ordenes, pn.substring(0, k)), pn.substring(k + 2));
+                    File orig = new File(new File(carpetaOrdenes, pn.substring(0, k)), pn.substring(k + 2));
                     if (!orig.exists()) { copiarArchivo(pb, orig); restauradas++; }
                 }
                 File[] dirs = carpetasOrden();
@@ -1218,7 +1218,7 @@ public class MainActivity extends Activity {
     // solo las cambia de sitio. Una carpeta se considera orden si tiene fotos o sus archivos de datos.
     private void migrarOrdenes() {
         try {
-            if (raiz == null || ordenes == null) return;
+            if (raiz == null || carpetaOrdenes == null) return;
             File[] hijos = raiz.listFiles();
             if (hijos == null) return;
             java.util.HashSet<String> sistema = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -1235,8 +1235,8 @@ public class MainActivity extends Activity {
                         || fn.equals("etiquetas.txt") || fn.equals("incidencia.txt") || fn.equals("cerrada.txt") || fn.equals("reabierta.txt")) { esOrden = true; break; }
                 }
                 if (!esOrden) continue;
-                ordenes.mkdirs();
-                File destino = new File(ordenes, nom);
+                carpetaOrdenes.mkdirs();
+                File destino = new File(carpetaOrdenes, nom);
                 if (!destino.exists()) { d.renameTo(destino); continue; }
                 // ya existía una con ese nombre: se pasan solo los archivos que falten, sin pisar nada
                 boolean todo = true;
@@ -1254,7 +1254,7 @@ public class MainActivity extends Activity {
 
     // V237: «Papelera» guarda fotos sueltas y NO es una orden: se salta en todas las listas
     private File[] carpetasOrden() {
-        return ordenes.listFiles((x, n) -> !n.equals("Papelera") && !n.startsWith(".")); // V257: solo dentro de «Ordenes»
+        return carpetaOrdenes.listFiles((x, n) -> !n.equals("Papelera") && !n.startsWith(".")); // V257: solo dentro de «Ordenes»
     }
 
     private ArrayList<Resumen> listarOrdenes() {
@@ -1349,7 +1349,7 @@ public class MainActivity extends Activity {
         Button dat = boton("✏ Datos", false);
         dat.setOnClickListener(v -> editarDatos(nombre));
         filaD.addView(dat, new LinearLayout.LayoutParams(0, dp(46), 1f));
-        final boolean cerr = new File(new File(ordenes, limpiar(nombre)), "cerrada.txt").exists();
+        final boolean cerr = new File(new File(carpetaOrdenes, limpiar(nombre)), "cerrada.txt").exists();
         Button cer = boton(cerr ? "↺ Reabrir" : "✔ Cerrar", false);
         cer.setOnClickListener(v -> cerrarOrden(nombre, !cerr));
         LinearLayout.LayoutParams lcer = new LinearLayout.LayoutParams(0, dp(46), 1f);
@@ -1454,7 +1454,7 @@ public class MainActivity extends Activity {
     }
 
     private ArrayList<File> fotosDe(String orden) {
-        File[] fs = new File(ordenes, orden).listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg"));
+        File[] fs = new File(carpetaOrdenes, orden).listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg"));
         ArrayList<File> r = new ArrayList<>();
         if (fs != null) r.addAll(Arrays.asList(fs));
         Collections.sort(r, (a, b) -> b.getName().compareTo(a.getName())); // la más reciente primero
@@ -2624,7 +2624,7 @@ public class MainActivity extends Activity {
     // ---------- Etiquetas de las fotos (antes, después, ONT…) ----------
     private java.util.HashMap<String, String> leerEtiquetas(String orden) {
         java.util.HashMap<String, String> m = new java.util.HashMap<>();
-        File f = new File(new File(ordenes, limpiar(orden)), "etiquetas.txt");
+        File f = new File(new File(carpetaOrdenes, limpiar(orden)), "etiquetas.txt");
         if (!f.exists()) return m;
         try (InputStream in = new java.io.FileInputStream(f)) {
             for (String l : new String(leerTodo(in), "UTF-8").split("\n")) {
@@ -2640,7 +2640,7 @@ public class MainActivity extends Activity {
         if (tag == null || tag.isEmpty()) m.remove(foto.getName()); else m.put(foto.getName(), tag);
         StringBuilder sb = new StringBuilder();
         for (java.util.Map.Entry<String, String> e : m.entrySet()) sb.append(e.getKey()).append("|").append(e.getValue()).append("\n");
-        try (FileOutputStream o = new FileOutputStream(new File(new File(ordenes, limpiar(orden)), "etiquetas.txt"))) { o.write(sb.toString().getBytes("UTF-8")); }
+        try (FileOutputStream o = new FileOutputStream(new File(new File(carpetaOrdenes, limpiar(orden)), "etiquetas.txt"))) { o.write(sb.toString().getBytes("UTF-8")); }
         catch (Exception e) { aviso("No se pudo guardar la etiqueta"); }
     }
 
@@ -2660,7 +2660,7 @@ public class MainActivity extends Activity {
 
     // ---------- Datos de la orden (cliente y dirección) ----------
     private String[] leerDatos(String orden) {
-        File f = new File(new File(ordenes, limpiar(orden)), "datos.txt");
+        File f = new File(new File(carpetaOrdenes, limpiar(orden)), "datos.txt");
         String[] r = {"", "", ""};
         if (!f.exists()) return r;
         try (InputStream in = new java.io.FileInputStream(f)) {
@@ -2688,7 +2688,7 @@ public class MainActivity extends Activity {
         caja.addView(met, margen(-1, -2, 8));
         new AlertDialog.Builder(this).setTitle("✏ Datos de la orden " + orden).setView(caja)
             .setPositiveButton("GUARDAR", (d, w) -> {
-                File dirOrden = new File(ordenes, limpiar(orden));
+                File dirOrden = new File(carpetaOrdenes, limpiar(orden));
                 dirOrden.mkdirs();
                 String txt = cli.getText().toString().replace("\n", " ").trim() + "\n" + dir.getText().toString().replace("\n", " ").trim() + "\n" + met.getText().toString().replace(",", ".").trim() + "\n";
                 try (FileOutputStream o = new FileOutputStream(new File(dirOrden, "datos.txt"))) { o.write(txt.getBytes("UTF-8")); }
@@ -2723,7 +2723,7 @@ public class MainActivity extends Activity {
         } catch (Throwable t) { return ""; }
     }
 
-    private File incidenciaFile(String orden) { return new File(new File(ordenes, limpiar(orden)), "incidencia.txt"); }
+    private File incidenciaFile(String orden) { return new File(new File(carpetaOrdenes, limpiar(orden)), "incidencia.txt"); }
 
     private String textoIncidencia(String orden) {
         File f = incidenciaFile(orden);
@@ -2753,7 +2753,7 @@ public class MainActivity extends Activity {
 
     // ---------- Cerrar / reabrir una orden ----------
     private void cerrarOrden(final String orden, boolean cerrar) {
-        if (cerrar && !new File(new File(ordenes, limpiar(orden)), "cerrada.txt").exists()) {
+        if (cerrar && !new File(new File(carpetaOrdenes, limpiar(orden)), "cerrada.txt").exists()) {
             ArrayList<String> faltan = new ArrayList<>();
             if (fotosDe(orden).isEmpty()) faltan.add("Ninguna foto");
             if (leerMaterial(orden).isEmpty()) faltan.add("Material sin apuntar");
@@ -2781,7 +2781,7 @@ public class MainActivity extends Activity {
     // V233: la cierra sola si está completa (salvo que la hayas reabierto tú a mano)
     private boolean autoCerrar(String orden) {
         try {
-            File dir = new File(ordenes, limpiar(orden));
+            File dir = new File(carpetaOrdenes, limpiar(orden));
             if (!dir.isDirectory() || new File(dir, "cerrada.txt").exists() || new File(dir, "reabierta.txt").exists()) return false;
             if (!ordenCompleta(orden)) return false;
             try (FileOutputStream o = new FileOutputStream(new File(dir, "cerrada.txt"))) { o.write(formatoLargo(System.currentTimeMillis()).getBytes("UTF-8")); }
@@ -2790,7 +2790,7 @@ public class MainActivity extends Activity {
     }
 
     private void cerrarDeVerdad(String orden, boolean cerrar) {
-        File m = new File(new File(ordenes, limpiar(orden)), "cerrada.txt");
+        File m = new File(new File(carpetaOrdenes, limpiar(orden)), "cerrada.txt");
         if (cerrar) {
             try (FileOutputStream o = new FileOutputStream(m)) { o.write(formatoLargo(System.currentTimeMillis()).getBytes("UTF-8")); }
             catch (Exception e) { aviso("No se pudo cerrar"); return; }
@@ -2839,7 +2839,7 @@ public class MainActivity extends Activity {
                 final String nombreZip = "Orden_" + limpiar(orden).replaceAll("[^A-Za-z0-9_-]", "_") + ".zip";
                 File zip = new File(dirT, nombreZip);
                 try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(new FileOutputStream(zip))) {
-                    File dirOrden = new File(ordenes, limpiar(orden));
+                    File dirOrden = new File(carpetaOrdenes, limpiar(orden));
                     File[] fs = dirOrden.listFiles();
                     if (fs != null) for (File f : fs) {
                         String n = f.getName().toLowerCase(Locale.ROOT);
@@ -3249,7 +3249,7 @@ public class MainActivity extends Activity {
 
     private void quitarUltimaLinea(String orden) {
         try {
-            File f = new File(new File(ordenes, limpiar(orden)), "material.txt");
+            File f = new File(new File(carpetaOrdenes, limpiar(orden)), "material.txt");
             if (!f.exists()) return;
             String txt;
             try (InputStream in = new java.io.FileInputStream(f)) { txt = new String(leerTodo(in), "UTF-8"); }
@@ -3627,7 +3627,7 @@ public class MainActivity extends Activity {
             .setMessage(linea + (contada ? "\n\nOjo: esta pieza se rest\u00f3 del almac\u00e9n y quitar la l\u00ednea NO la devuelve. Si hace falta, s\u00famala en Almac\u00e9n." : ""))
             .setPositiveButton("QUITAR", (d, w) -> {
                 try {
-                    File f = new File(new File(ordenes, limpiar(orden)), "material.txt");
+                    File f = new File(new File(carpetaOrdenes, limpiar(orden)), "material.txt");
                     boolean quitada = false;
                     StringBuilder sb = new StringBuilder();
                     for (String l : leerMaterial(orden)) {
@@ -3833,7 +3833,7 @@ public class MainActivity extends Activity {
     private void avisoLargo(String s) { android.widget.Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 
     private void anotarMaterial(String orden, String codigo, String nombre, String codMaterial) {
-        File dir = new File(ordenes, limpiar(orden));
+        File dir = new File(carpetaOrdenes, limpiar(orden));
         dir.mkdirs();
         try (FileOutputStream o = new FileOutputStream(new File(dir, "material.txt"), true)) {
             o.write((formatoLargo(System.currentTimeMillis()) + " | " + nombre + " | " + codigo + (codMaterial != null && !codMaterial.equals(codigo) ? " | " + codMaterial : "") + "\n").getBytes("UTF-8"));
@@ -3863,7 +3863,7 @@ public class MainActivity extends Activity {
 
     private ArrayList<String> leerMaterial(String orden) {
         ArrayList<String> r = new ArrayList<>();
-        File f = new File(new File(ordenes, limpiar(orden)), "material.txt");
+        File f = new File(new File(carpetaOrdenes, limpiar(orden)), "material.txt");
         if (!f.exists()) return r;
         try (InputStream in = new java.io.FileInputStream(f)) {
             String txt = new String(leerTodo(in), "UTF-8");
@@ -3950,7 +3950,7 @@ public class MainActivity extends Activity {
     }
 
     private int contarFotos(String orden) {
-        File[] fs = new File(ordenes, orden).listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg"));
+        File[] fs = new File(carpetaOrdenes, orden).listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg"));
         return fs == null ? 0 : fs.length;
     }
 
@@ -3981,7 +3981,7 @@ public class MainActivity extends Activity {
                     carpetasWk++;
                     File[] fs = c.listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg") || n.toLowerCase(Locale.ROOT).endsWith(".jpeg"));
                     if (fs == null || fs.length == 0) continue;
-                    File destino = new File(ordenes, limpiar(c.getName()));
+                    File destino = new File(carpetaOrdenes, limpiar(c.getName()));
                     boolean tocada = false;
                     for (File f : fs) {
                         fotosVistas++;
@@ -4161,7 +4161,7 @@ public class MainActivity extends Activity {
                 Bitmap original = decodificar(datos, LADO_MAX);
                 if (original == null) throw new Exception("No se pudo leer la imagen");
                 Bitmap sellada = estampar(original, orden, nota, fecha);
-                File dir = new File(ordenes, limpiar(orden));
+                File dir = new File(carpetaOrdenes, limpiar(orden));
                 if (!dir.exists() && !dir.mkdirs()) throw new Exception("No se pudo crear la carpeta");
                 String base = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(fecha));
                 salida = new File(dir, base + ".jpg");
