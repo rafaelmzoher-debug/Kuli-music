@@ -4404,6 +4404,20 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception e) { android.util.Log.e("KULI_TV", f, e); }
             }
+            // V373: se guarda la última lista buena; si la descarga falla, se usa la guardada
+            final java.io.File cacheTv = new java.io.File(getFilesDir(), "tv_canales.txt");
+            if (nombres.size() >= 20) {
+                try (java.io.Writer w = new java.io.OutputStreamWriter(new java.io.FileOutputStream(cacheTv), "UTF-8")) {
+                    for (int i = 0; i < nombres.size(); i++) w.write(nombres.get(i).replace('\t', ' ').replace('\n', ' ') + "\t" + urls.get(i) + "\n");
+                } catch (Exception ignorar) { }
+            } else if (cacheTv.exists()) {
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(cacheTv), "UTF-8"))) {
+                    ArrayList<String> n2 = new ArrayList<>(), u2 = new ArrayList<>();
+                    String ln;
+                    while ((ln = br.readLine()) != null) { int k = ln.indexOf('\t'); if (k > 0) { n2.add(ln.substring(0, k)); u2.add(ln.substring(k + 1)); } }
+                    if (n2.size() > nombres.size()) { nombres.clear(); urls.clear(); nombres.addAll(n2); urls.addAll(u2); diag("TV: descarga fallida, usada la lista guardada (" + n2.size() + " canales)"); }
+                } catch (Exception ignorar) { }
+            }
             runOnUiThread(() -> {
                 if (nombres.isEmpty()) aviso("No se pudo cargar la lista pública. Revisa tu conexión.");
                 tvNombres = nombres; tvUrls = urls;
