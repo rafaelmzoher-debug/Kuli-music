@@ -4222,9 +4222,11 @@ public class MainActivity extends Activity {
             } catch (Exception ignorar) { }
         }
         final long tamano = tam;
-        String t0 = getContentResolver().getType(uri);
-        final String tipo = (t0 == null || !t0.startsWith("video/")) ? "video/mp4" : t0;
         final String nombre = nombreDeUri(uri);
+        String t0 = getContentResolver().getType(uri);
+        if (t0 == null || !t0.startsWith("video/")) t0 = "video/mp4";
+        if (nombre.toLowerCase(java.util.Locale.ROOT).endsWith(".mkv")) t0 = "video/x-mkv"; // las Samsung piden este nombre para .mkv
+        final String tipo = t0;
         return new CastDlna.Fuente() {
             @Override public long tamano() { return tamano; }
             @Override public String tipo() { return tipo; }
