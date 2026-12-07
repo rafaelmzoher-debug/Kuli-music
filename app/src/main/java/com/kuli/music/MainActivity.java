@@ -4261,8 +4261,10 @@ public class MainActivity extends Activity {
         final String ip = CastDlna.ipLocal();
         if (ip == null) { aviso("El móvil no está en una wifi"); return; }
         aviso("Enviando a " + tele.nombre + "…");
+        CastDlna.salida = linea -> diag(linea);
         new Thread(() -> {
             try {
+                diag("CAST Enviando a «" + tele.nombre + "» desde la IP " + ip);
                 final CastDlna.Fuente f = fuenteDeUri(uri);
                 if (f.tamano() <= 0) throw new java.io.IOException("No puedo leer el tamaño de ese vídeo");
                 pararCast(false);
@@ -4281,7 +4283,7 @@ public class MainActivity extends Activity {
                 android.util.Log.e("KULI_CAST", "Enviar a la tele", t);
                 pararCast(false);
                 runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("📺 No se ha podido enviar")
-                    .setMessage(String.valueOf(t.getMessage()) + "\n\nPrueba con otro vídeo (mejor .mp4) o comprueba la wifi.")
+                    .setMessage(String.valueOf(t.getMessage()) + "\n\nSe ha probado de varias formas. Los detalles quedan en Descargas/KULI_diagnostico.txt: mándamelo.")
                     .setPositiveButton("OK", null).show());
             }
         }).start();
@@ -5860,6 +5862,13 @@ final class CastDlna {
         @Override public String toString() { return nombre; }
     }
 
+    interface Salida { void linea(String s); }
+    static volatile Salida salida;
+    static void log(String s) {
+        Salida o = salida;
+        if (o != null) { try { o.linea("CAST " + s); } catch (Throwable ignorar) { } }
+    }
+
     interface Fuente {
         long tamano();
         String tipo();
@@ -5980,18 +5989,57 @@ final class CastDlna {
         int cod = c.getResponseCode();
         java.io.InputStream in = cod >= 400 ? c.getErrorStream() : c.getInputStream();
         String r = in == null ? "" : leer(in);
+        log(accion + " -> " + cod + (cod >= 400 ? " " + r.replaceAll("\\s+", " ") : ""));
         if (cod >= 400) throw new java.io.IOException("La tele respondió " + cod + (r.contains("<errorDescription>") ? ": " + etiqueta(r, "errorDescription") : ""));
         return r;
     }
 
-    static void poner(Tele t, String url, String titulo, String tipoVideo) throws java.io.IOException {
-        try { soap(t.avUrl, t.avTipo, "Stop", "<InstanceID>0</InstanceID>"); } catch (Exception ignorar) { }
-        String didl = "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">"
+    static String estado(Tele t) {
+        try {
+            String r = soap(t.avUrl, t.avTipo, "GetTransportInfo", "<InstanceID>0</InstanceID>");
+            return etiqueta(r, "CurrentTransportState");
+        } catch (Exception e) { return null; }
+    }
+
+    private static String didl(String titulo, String protocolo, String url) {
+        return "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">"
             + "<item id=\"0\" parentID=\"-1\" restricted=\"1\"><dc:title>" + escapar(titulo) + "</dc:title><upnp:class>object.item.videoItem</upnp:class>"
-            + "<res protocolInfo=\"http-get:*:" + tipoVideo + ":DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000\">" + escapar(url) + "</res></item></DIDL-Lite>";
-        soap(t.avUrl, t.avTipo, "SetAVTransportURI",
-            "<InstanceID>0</InstanceID><CurrentURI>" + escapar(url) + "</CurrentURI><CurrentURIMetaData>" + escapar(didl) + "</CurrentURIMetaData>");
-        soap(t.avUrl, t.avTipo, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
+            + "<res protocolInfo=\"" + protocolo + "\">" + escapar(url) + "</res></item></DIDL-Lite>";
+    }
+
+    // Prueba varias formas de presentar el vídeo a la tele hasta que una lo acepte. Devuelve cuál funcionó.
+    static String poner(Tele t, String url, String titulo, String tipoVideo) throws java.io.IOException {
+        String[] formas = {"A", "B", "C"};
+        java.io.IOException ultimo = null;
+        for (String forma : formas) {
+            try {
+                log("Probando forma " + forma + " con " + tipoVideo + " " + url);
+                try { soap(t.avUrl, t.avTipo, "Stop", "<InstanceID>0</InstanceID>"); } catch (Exception ignorar) { }
+                String meta;
+                if (forma.equals("A")) meta = didl(titulo, "http-get:*:" + tipoVideo + ":DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000", url);
+                else if (forma.equals("B")) meta = didl(titulo, "http-get:*:" + tipoVideo + ":*", url);
+                else meta = "";
+                soap(t.avUrl, t.avTipo, "SetAVTransportURI",
+                    "<InstanceID>0</InstanceID><CurrentURI>" + escapar(url) + "</CurrentURI><CurrentURIMetaData>" + escapar(meta) + "</CurrentURIMetaData>");
+                soap(t.avUrl, t.avTipo, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
+                // esperar a ver si arranca de verdad
+                boolean sinDatos = true;
+                for (int k = 0; k < 12; k++) {
+                    try { Thread.sleep(500); } catch (InterruptedException e) { break; }
+                    String e = estado(t);
+                    log("Estado de la tele: " + e);
+                    if (e == null) continue;
+                    sinDatos = false;
+                    if (e.contains("PLAYING") || e.contains("TRANSITIONING") || e.contains("PAUSED")) { log("Forma " + forma + " aceptada"); return forma; }
+                }
+                if (sinDatos) { log("La tele no dice su estado: se da por buena la forma " + forma); return forma; }
+                log("La tele no ha empezado con la forma " + forma);
+            } catch (java.io.IOException e) {
+                ultimo = e;
+                log("Forma " + forma + " rechazada: " + e.getMessage());
+            }
+        }
+        throw new java.io.IOException(ultimo != null ? ultimo.getMessage() : "La tele no ha aceptado el vídeo (probé 3 formas distintas)");
     }
 
     static void seguir(Tele t) throws java.io.IOException { soap(t.avUrl, t.avTipo, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>"); }
@@ -6118,6 +6166,7 @@ final class CastDlna {
                     }
                 }
                 long total = fuente.tamano();
+                log("La tele pide: " + linea + (pideRango ? " (desde " + desde + ")" : ""));
                 if (hasta < 0 || hasta >= total) hasta = total - 1;
                 java.io.OutputStream out = new java.io.BufferedOutputStream(c.getOutputStream(), 65536);
                 if (desde >= total) {
@@ -6149,8 +6198,9 @@ final class CastDlna {
                     }
                 }
                 out.flush();
-            } catch (Exception ignorar) {
+            } catch (Exception e) {
                 // la tele cierra la conexión muchas veces al saltar de minuto: es normal
+                log("Conexión de la tele cerrada: " + e);
             } finally {
                 try { c.close(); } catch (Exception ignorar) { }
             }
