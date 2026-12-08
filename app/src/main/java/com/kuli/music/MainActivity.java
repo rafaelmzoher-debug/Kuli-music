@@ -4277,7 +4277,30 @@ public class MainActivity extends Activity {
                     castLock.acquire(4 * 60 * 60 * 1000L);
                 } catch (Exception ignorar) { }
                 String url = "http://" + ip + ":" + castServidor.puerto + castServidor.ruta;
+                final String codecs = infoCodecs(uri);
+                diag("CAST Archivo: " + codecs + " · " + f.tipo() + " · " + (f.tamano() / 1048576) + " MB");
                 CastDlna.poner(tele, url, f.nombre() == null ? "Vídeo" : f.nombre(), f.tipo());
+                // vigilar unos segundos: si la tele lo rechaza, se queda en STOPPED
+                boolean rechazado = false;
+                for (int k = 0; k < 10; k++) {
+                    Thread.sleep(1000);
+                    String e = CastDlna.estado(tele);
+                    if (e == null) break;
+                    if (e.contains("PLAYING")) break;
+                    if (e.contains("STOPPED") || e.contains("NO_MEDIA")) { rechazado = true; break; }
+                }
+                if (rechazado) {
+                    diag("CAST La tele ha rechazado el archivo (" + codecs + ")");
+                    pararCast(false);
+                    runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("📺 La tele no puede reproducir este archivo")
+                        .setMessage("Tu móvil ha enviado el vídeo bien, pero la tele lo rechaza.\n\nEste archivo es:\n" + codecs
+                            + "\n\nLas Samsung de unos años suelen rechazar vídeo H.265 (HEVC), 4K y audio DTS."
+                            + "\n\n• Si lo grabas con el móvil: Cámara → Ajustes → Opciones avanzadas de vídeo → desactiva «Vídeos de alta eficiencia» y graba otra vez."
+                            + "\n• Para películas, busca la versión en H.264 con audio AAC o AC3."
+                            + "\n• Mientras tanto, «Smart View» (ajustes rápidos del móvil) lo muestra sea cual sea el formato.")
+                        .setPositiveButton("OK", null).show());
+                    return;
+                }
                 runOnUiThread(() -> controlTele());
             } catch (final Throwable t) {
                 android.util.Log.e("KULI_CAST", "Enviar a la tele", t);
@@ -4287,6 +4310,56 @@ public class MainActivity extends Activity {
                     .setPositiveButton("OK", null).show());
             }
         }).start();
+    }
+
+    private static String nombreCodec(String m) {
+        switch (m) {
+            case "video/hevc": return "H.265 (HEVC)";
+            case "video/avc": return "H.264";
+            case "video/x-vnd.on2.vp9": return "VP9";
+            case "video/av01": return "AV1";
+            case "video/mp4v-es": return "MPEG-4";
+            case "video/mpeg2": return "MPEG-2";
+            case "audio/mp4a-latm": return "AAC";
+            case "audio/ac3": return "AC3 (Dolby)";
+            case "audio/eac3": return "E-AC3 (Dolby+)";
+            case "audio/eac3-joc": return "Dolby Atmos";
+            case "audio/true-hd": return "Dolby TrueHD";
+            case "audio/vnd.dts": case "audio/vnd.dts.hd": return "DTS";
+            case "audio/mpeg": return "MP3";
+            case "audio/opus": return "Opus";
+            case "audio/vorbis": return "Vorbis";
+            case "audio/flac": return "FLAC";
+            default: return m;
+        }
+    }
+
+    // Dice qué códecs lleva el vídeo (para saber por qué la tele lo rechaza).
+    private String infoCodecs(Uri uri) {
+        android.media.MediaExtractor ex = new android.media.MediaExtractor();
+        try {
+            ex.setDataSource(this, uri, null);
+            StringBuilder v = new StringBuilder(), au = new StringBuilder();
+            for (int i = 0; i < ex.getTrackCount(); i++) {
+                android.media.MediaFormat f = ex.getTrackFormat(i);
+                String m = f.getString(android.media.MediaFormat.KEY_MIME);
+                if (m == null) continue;
+                if (m.startsWith("video/")) {
+                    if (v.length() > 0) v.append(", ");
+                    v.append(nombreCodec(m));
+                    try { v.append(' ').append(f.getInteger(android.media.MediaFormat.KEY_WIDTH)).append('x').append(f.getInteger(android.media.MediaFormat.KEY_HEIGHT)); } catch (Exception ignorar) { }
+                    try { v.append(' ').append(f.getInteger(android.media.MediaFormat.KEY_FRAME_RATE)).append(" fps"); } catch (Exception ignorar) { }
+                } else if (m.startsWith("audio/")) {
+                    if (au.length() > 0) au.append(", ");
+                    au.append(nombreCodec(m));
+                }
+            }
+            return "Vídeo: " + (v.length() == 0 ? "?" : v) + " · Audio: " + (au.length() == 0 ? "?" : au);
+        } catch (Exception e) {
+            return "(no he podido leer el formato)";
+        } finally {
+            try { ex.release(); } catch (Exception ignorar) { }
+        }
     }
 
     private Button botonCast(String texto, View.OnClickListener l) {
