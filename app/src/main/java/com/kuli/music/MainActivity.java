@@ -4279,25 +4279,19 @@ public class MainActivity extends Activity {
                 String url = "http://" + ip + ":" + castServidor.puerto + castServidor.ruta;
                 final String codecs = infoCodecs(uri);
                 diag("CAST Archivo: " + codecs + " · " + f.tipo() + " · " + (f.tamano() / 1048576) + " MB");
-                CastDlna.poner(tele, url, f.nombre() == null ? "Vídeo" : f.nombre(), f.tipo());
-                // vigilar unos segundos: si la tele lo rechaza, se queda en STOPPED
-                boolean rechazado = false;
-                for (int k = 0; k < 10; k++) {
-                    Thread.sleep(1000);
-                    String e = CastDlna.estado(tele);
-                    if (e == null) break;
-                    if (e.contains("PLAYING")) break;
-                    if (e.contains("STOPPED") || e.contains("NO_MEDIA")) { rechazado = true; break; }
-                }
-                if (rechazado) {
+                diag("CAST La tele acepta (según ella): " + CastDlna.protocolos(tele));
+                try {
+                    CastDlna.poner(tele, url, f.nombre() == null ? "Vídeo" : f.nombre(), f.tipo(), castServidor);
+                } catch (CastDlna.Rechazado r) {
                     diag("CAST La tele ha rechazado el archivo (" + codecs + ")");
                     pararCast(false);
-                    runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("📺 La tele no puede reproducir este archivo")
-                        .setMessage("Tu móvil ha enviado el vídeo bien, pero la tele lo rechaza.\n\nEste archivo es:\n" + codecs
-                            + "\n\nLas Samsung de unos años suelen rechazar vídeo H.265 (HEVC), 4K y audio DTS."
-                            + "\n\n• Si lo grabas con el móvil: Cámara → Ajustes → Opciones avanzadas de vídeo → desactiva «Vídeos de alta eficiencia» y graba otra vez."
-                            + "\n• Para películas, busca la versión en H.264 con audio AAC o AC3."
-                            + "\n• Mientras tanto, «Smart View» (ajustes rápidos del móvil) lo muestra sea cual sea el formato.")
+                    final boolean raro = codecs.contains("H.265") || codecs.contains("DTS") || codecs.contains("TrueHD") || codecs.contains("AV1") || codecs.contains("VP9")
+                        || codecs.contains("3840") || codecs.contains("4096") || codecs.contains("10 bits");
+                    runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("📺 La tele no reproduce este archivo")
+                        .setMessage("El móvil se lo ha enviado bien y la tele lo ha rechazado, probado de varias formas.\n\nEste archivo es:\n" + codecs
+                            + (raro ? "\n\nEse formato suele fallar en Samsung de unos años. Prueba con una versión en H.264 y audio AAC o AC3."
+                                    : "\n\nEl formato parece normal, así que puede ser otro detalle. Mándame el archivo Descargas/KULI_diagnostico.txt para verlo.")
+                            + "\n\nMientras tanto, «Smart View» (ajustes rápidos del móvil) lo muestra sea cual sea el formato.")
                         .setPositiveButton("OK", null).show());
                     return;
                 }
@@ -4349,6 +4343,24 @@ public class MainActivity extends Activity {
                     v.append(nombreCodec(m));
                     try { v.append(' ').append(f.getInteger(android.media.MediaFormat.KEY_WIDTH)).append('x').append(f.getInteger(android.media.MediaFormat.KEY_HEIGHT)); } catch (Exception ignorar) { }
                     try { v.append(' ').append(f.getInteger(android.media.MediaFormat.KEY_FRAME_RATE)).append(" fps"); } catch (Exception ignorar) { }
+                    if (m.equals("video/avc")) {
+                        try {
+                            java.nio.ByteBuffer b = f.getByteBuffer("csd-0");
+                            if (b != null) {
+                                byte[] d = new byte[b.remaining()];
+                                b.duplicate().get(d);
+                                for (int j = 0; j + 6 < d.length; j++) {
+                                    if (d[j] == 0 && d[j + 1] == 0 && d[j + 2] == 1 && (d[j + 3] & 0x1f) == 7) {
+                                        int pr = d[j + 4] & 0xff, lv = d[j + 6] & 0xff;
+                                        String np = pr == 66 ? "Baseline" : pr == 77 ? "Main" : pr == 88 ? "Extended" : pr == 100 ? "High"
+                                            : pr == 110 ? "High 10 bits" : pr == 122 ? "High 4:2:2 10 bits" : pr == 244 ? "High 4:4:4 10 bits" : "perfil " + pr;
+                                        v.append(" ").append(np).append(" nivel ").append(lv / 10).append('.').append(lv % 10);
+                                        break;
+                                    }
+                                }
+                            }
+                        } catch (Exception ignorar) { }
+                    }
                 } else if (m.startsWith("audio/")) {
                     if (au.length() > 0) au.append(", ");
                     au.append(nombreCodec(m));
@@ -5931,8 +5943,12 @@ public class MainActivity extends Activity {
 // V374: enviar vídeos del móvil a la tele por la wifi (DLNA/UPnP), sin publicidad ni cuentas.
 final class CastDlna {
     static final class Tele {
-        String nombre, avUrl, rcUrl, avTipo, rcTipo;
+        String nombre, avUrl, rcUrl, avTipo, rcTipo, cmUrl, cmTipo;
         @Override public String toString() { return nombre; }
+    }
+
+    static final class Rechazado extends java.io.IOException {
+        Rechazado(String m) { super(m); }
     }
 
     interface Salida { void linea(String s); }
@@ -6020,6 +6036,7 @@ final class CastDlna {
                 String url = new java.net.URL(base, ctrl).toString();
                 if (tipo.contains("AVTransport")) { t.avUrl = url; t.avTipo = tipo; }
                 else if (tipo.contains("RenderingControl")) { t.rcUrl = url; t.rcTipo = tipo; }
+                else if (tipo.contains("ConnectionManager")) { t.cmUrl = url; t.cmTipo = tipo; }
             }
             return t.avUrl == null ? null : t;
         } catch (Exception e) {
@@ -6080,39 +6097,63 @@ final class CastDlna {
             + "<res protocolInfo=\"" + protocolo + "\">" + escapar(url) + "</res></item></DIDL-Lite>";
     }
 
-    // Prueba varias formas de presentar el vídeo a la tele hasta que una lo acepte. Devuelve cuál funcionó.
-    static String poner(Tele t, String url, String titulo, String tipoVideo) throws java.io.IOException {
-        String[] formas = {"A", "B", "C"};
+    // Lo que la tele dice que sabe reproducir (para saber qué formato aceptar).
+    static String protocolos(Tele t) {
+        if (t.cmUrl == null) return null;
+        try {
+            String r = soap(t.cmUrl, t.cmTipo, "GetProtocolInfo", "");
+            String sink = etiqueta(r, "Sink");
+            return sink == null ? null : desescapar(sink);
+        } catch (Exception e) { return null; }
+    }
+
+    // Prueba varias formas de presentar el vídeo a la tele hasta que una llegue a reproducirlo.
+    // Devuelve la forma que funcionó, o lanza Rechazado si la tele no quiere ninguna.
+    static String poner(Tele t, String url, String titulo, String tipoVideo, Servidor srv) throws java.io.IOException {
+        java.util.ArrayList<String> formas = new java.util.ArrayList<>();
+        formas.add("A");
+        if (tipoVideo.equals("video/mp4")) formas.add("D");
+        formas.add("B");
+        formas.add("C");
+        String flags = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
         java.io.IOException ultimo = null;
         for (String forma : formas) {
             try {
                 log("Probando forma " + forma + " con " + tipoVideo + " " + url);
+                if (srv != null) srv.simple = forma.equals("C");
                 try { soap(t.avUrl, t.avTipo, "Stop", "<InstanceID>0</InstanceID>"); } catch (Exception ignorar) { }
+                try { Thread.sleep(400); } catch (InterruptedException e) { }
                 String meta;
-                if (forma.equals("A")) meta = didl(titulo, "http-get:*:" + tipoVideo + ":DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000", url);
+                if (forma.equals("A")) meta = didl(titulo, "http-get:*:" + tipoVideo + ":" + flags, url);
+                else if (forma.equals("D")) meta = didl(titulo, "http-get:*:" + tipoVideo + ":DLNA.ORG_PN=AVC_MP4_HP_HD_AAC;" + flags, url);
                 else if (forma.equals("B")) meta = didl(titulo, "http-get:*:" + tipoVideo + ":*", url);
                 else meta = "";
                 soap(t.avUrl, t.avTipo, "SetAVTransportURI",
                     "<InstanceID>0</InstanceID><CurrentURI>" + escapar(url) + "</CurrentURI><CurrentURIMetaData>" + escapar(meta) + "</CurrentURIMetaData>");
+                try { Thread.sleep(600); } catch (InterruptedException e) { }
                 soap(t.avUrl, t.avTipo, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
-                // esperar a ver si arranca de verdad
-                boolean sinDatos = true;
-                for (int k = 0; k < 12; k++) {
+                boolean visto = false, conEstado = false;
+                String ultimoEstado = null;
+                for (int k = 0; k < 28; k++) {
                     try { Thread.sleep(500); } catch (InterruptedException e) { break; }
                     String e = estado(t);
-                    log("Estado de la tele: " + e);
+                    if (e != null && !e.equals(ultimoEstado)) log("Estado de la tele: " + e);
+                    ultimoEstado = e;
                     if (e == null) continue;
-                    sinDatos = false;
-                    if (e.contains("PLAYING") || e.contains("TRANSITIONING") || e.contains("PAUSED")) { log("Forma " + forma + " aceptada"); return forma; }
+                    conEstado = true;
+                    if (e.contains("PLAYING") || e.contains("PAUSED")) { log("Forma " + forma + " funciona: la tele reproduce"); return forma; }
+                    if (e.contains("TRANSITIONING")) visto = true;
+                    if ((e.contains("STOPPED") || e.contains("NO_MEDIA")) && (visto || k >= 6)) { log("La tele ha parado: rechaza la forma " + forma); break; }
+                    if (k == 27 && visto) { log("Forma " + forma + ": la tele sigue cargando, se da por buena"); return forma; }
                 }
-                if (sinDatos) { log("La tele no dice su estado: se da por buena la forma " + forma); return forma; }
-                log("La tele no ha empezado con la forma " + forma);
+                if (!conEstado) { log("La tele no dice su estado: se da por buena la forma " + forma); return forma; }
             } catch (java.io.IOException e) {
                 ultimo = e;
                 log("Forma " + forma + " rechazada: " + e.getMessage());
             }
         }
-        throw new java.io.IOException(ultimo != null ? ultimo.getMessage() : "La tele no ha aceptado el vídeo (probé 3 formas distintas)");
+        if (ultimo != null) throw ultimo;
+        throw new Rechazado("La tele ha rechazado el vídeo con todas las formas que he probado");
     }
 
     static void seguir(Tele t) throws java.io.IOException { soap(t.avUrl, t.avTipo, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>"); }
@@ -6184,6 +6225,7 @@ final class CastDlna {
         private final java.net.ServerSocket ss;
         private final Fuente fuente;
         private volatile boolean activo = true;
+        volatile boolean simple = false; // sin cabeceras DLNA
         final int puerto;
         final String ruta;
 
@@ -6254,8 +6296,10 @@ final class CastDlna {
                 sb.append("Content-Length: ").append(largo).append("\r\n");
                 sb.append("Accept-Ranges: bytes\r\n");
                 if (pideRango) sb.append("Content-Range: bytes ").append(desde).append('-').append(hasta).append('/').append(total).append("\r\n");
-                sb.append("transferMode.dlna.org: Streaming\r\n");
-                sb.append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n");
+                if (!simple) {
+                    sb.append("transferMode.dlna.org: Streaming\r\n");
+                    sb.append("contentFeatures.dlna.org: DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000\r\n");
+                }
                 sb.append("Connection: close\r\n\r\n");
                 out.write(sb.toString().getBytes("ISO-8859-1"));
                 if (!"HEAD".equalsIgnoreCase(metodo)) {
