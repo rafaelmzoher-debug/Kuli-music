@@ -1984,6 +1984,7 @@ public class MainActivity extends Activity {
             }
             if (nOrds.isEmpty()) {
                 android.widget.Toast.makeText(MainActivity.this, "No hay órdenes abiertas", android.widget.Toast.LENGTH_SHORT).show();
+                quitarUnidadDelAlmacen(codEq, nomEq, serEq);
                 return;
             }
             final android.widget.ArrayAdapter<String> adOrd = new android.widget.ArrayAdapter<String>(MainActivity.this, android.R.layout.simple_list_item_1, etiquetas) {
@@ -2013,6 +2014,7 @@ public class MainActivity extends Activity {
                     gastarCodigo(ordSel, codEq, serEq.isEmpty() ? null : serEq, false);
                     android.widget.Toast.makeText(MainActivity.this, "✅ Añadido a orden " + ordSel, android.widget.Toast.LENGTH_SHORT).show();
                 })
+                .setNeutralButton("🗑 Quitar del almacén", (dlg, w) -> quitarUnidadDelAlmacen(codEq, nomEq, serEq))
                 .setNegativeButton("Cancelar", null)
                 .show();
         });
@@ -2332,6 +2334,18 @@ public class MainActivity extends Activity {
     }
 
     // V255: los 3 routers de las fotos (Código Logístico 00412967). Cada serie solo entra una vez.
+    // V261: quita del almacén UNA unidad (la de esa serie) sin apuntarla en ninguna orden.
+    private void quitarUnidadDelAlmacen(final String codigo, final String nombre, final String serie) {
+        new AlertDialog.Builder(this).setTitle("🗑 ¿Quitar del almacén?")
+            .setMessage(nombre + (serie.isEmpty() ? "" : "\nSerie: " + serie)
+                + "\n\nSe quita esta unidad del almacén y no se apunta en ninguna orden. Las demás unidades no se tocan.")
+            .setPositiveButton("QUITAR", (d, w) -> {
+                int quedan = serie.isEmpty() ? almacen.gastar(codigo) : almacen.gastar(codigo, serie);
+                aviso(quedan < 0 ? "Ya no estaba en el almacén" : "✓ Quitada. Quedan " + quedan);
+                mostrarExistencias();
+            }).setNegativeButton("CANCELAR", null).show();
+    }
+
     // V260: quita solo estas series; las demás unidades del mismo router no se tocan.
     private void quitarRoutersQueNoTengo(final String[] series) {
         StringBuilder sb = new StringBuilder();
