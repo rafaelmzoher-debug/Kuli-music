@@ -2196,6 +2196,15 @@ public class MainActivity extends Activity {
             r3.setOnClickListener(v -> anadirTresRoutersFotos());
             p.addView(r3, margen(-1, dp(46), 8));
         }
+        // V260: quitar 2 routers concretos (los que no llevo en el coche). El botón sale solo mientras estén.
+        final String[] quitarSeries = {"88FEB6884460", "88FEB68185A0"};
+        boolean hayQuitar = false;
+        for (String sr : quitarSeries) if (almacen.buscarPorRaw(sr) != null) hayQuitar = true;
+        if (hayQuitar) {
+            Button rq = boton("🗑  Quitar 2 routers que no tengo", false);
+            rq.setOnClickListener(v -> quitarRoutersQueNoTengo(quitarSeries));
+            p.addView(rq, margen(-1, dp(46), 8));
+        }
 
         if (items.isEmpty()) {
             TextView v = texto("El almacén está vacío.\nEscanea el código de una caja para añadirla.", 14, GRIS, false);
@@ -2323,6 +2332,23 @@ public class MainActivity extends Activity {
     }
 
     // V255: los 3 routers de las fotos (Código Logístico 00412967). Cada serie solo entra una vez.
+    // V260: quita solo estas series; las demás unidades del mismo router no se tocan.
+    private void quitarRoutersQueNoTengo(final String[] series) {
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < series.length; k++) sb.append(k + 1).append(") ").append(series[k]).append(almacen.buscarPorRaw(series[k]) == null ? "  (ya no está)" : "").append("\n");
+        new AlertDialog.Builder(this).setTitle("🗑 Quitar 2 routers del almacén")
+            .setMessage("Se quitarán estas series:\n\n" + sb + "\nLas demás unidades del mismo router no se tocan.")
+            .setPositiveButton("QUITAR", (d, w) -> {
+                int n = 0;
+                for (String sr : series) {
+                    Almacen.Item it = almacen.buscarPorRaw(sr);
+                    if (it != null) { almacen.gastar(it.codigo, sr); n++; }
+                }
+                aviso("✓ Quitados " + n);
+                mostrarAlmacen();
+            }).setNegativeButton("CANCELAR", null).show();
+    }
+
     private void anadirTresRoutersFotos() {
         final String[] series = {"88FEB67031A0", "88FEB66F0D00", "88FEB66F70E0"};
         final String clave = "00412967";
@@ -2783,7 +2809,15 @@ public class MainActivity extends Activity {
         try {
             File dir = new File(carpetaOrdenes, limpiar(orden));
             if (!dir.isDirectory() || new File(dir, "cerrada.txt").exists() || new File(dir, "reabierta.txt").exists()) return false;
-            if (!ordenCompleta(orden)) return false;
+            if (!ordenCompleta(orden)) {
+                // V259: pasadas 24 h desde su última foto o material, se cierra sola aunque falte algo (si la reabres tú, ya no)
+                long ult = dir.lastModified();
+                File[] fts = dir.listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".jpg"));
+                if (fts != null) for (File f : fts) ult = Math.max(ult, fechaDeArchivo(f));
+                File mt = new File(dir, "material.txt");
+                if (mt.exists()) ult = Math.max(ult, mt.lastModified());
+                if (ult <= 0 || System.currentTimeMillis() - ult < 24L * 3600 * 1000) return false;
+            }
             try (FileOutputStream o = new FileOutputStream(new File(dir, "cerrada.txt"))) { o.write(formatoLargo(System.currentTimeMillis()).getBytes("UTF-8")); }
             return true;
         } catch (Exception e) { return false; }
