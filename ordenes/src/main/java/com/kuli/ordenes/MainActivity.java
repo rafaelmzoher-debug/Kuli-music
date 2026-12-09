@@ -2192,6 +2192,12 @@ public class MainActivity extends Activity {
         lh.leftMargin = dp(8);
         fila4.addView(his, lh);
         p.addView(fila4, margen(-1, -2, 8));
+        // V262: añadir de golpe los 12 equipos de las fotos (una sola vez)
+        if (!getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos12_v262", false)) {
+            Button r12 = boton("➕  Añadir 12 equipos de las fotos", true);
+            r12.setOnClickListener(v -> anadirDocePorFotos());
+            p.addView(r12, margen(-1, dp(46), 8));
+        }
         // V255: añadir de golpe los 3 routers de las fotos de las cajas (una sola vez)
         if (!getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos3_routers", false)) {
             Button r3 = boton("➕  Añadir 3 routers de las fotos", true);
@@ -2361,6 +2367,39 @@ public class MainActivity extends Activity {
                 aviso("✓ Quitados " + n);
                 mostrarAlmacen();
             }).setNegativeButton("CANCELAR", null).show();
+    }
+
+    // V262: 12 etiquetas de las fotos: {código, serie}
+    private void anadirDocePorFotos() {
+        final String[][] eq = {
+            {"00530166", "25/000793"},
+            {"88412546", "189C2702DE94"}, {"88412546", "F88B379131CC"}, {"88412546", "A89FECFB8743"},
+            {"00415959", "B014DF25A5D0"}, {"00413012", "88337453D620"},
+            {"00412967", "88FEB68139A0"}, {"00412967", "88FEB680A340"}, {"00412967", "88FEB6887CA0"},
+            {"00412967", "88FEB605AB10"}, {"00412967", "88FEB604F5D0"}, {"00412967", "88FEB6055E40"}};
+        final StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < eq.length; k++) sb.append(k + 1).append(") ").append(eq[k][0]).append("  ").append(eq[k][1]).append("\n");
+        new AlertDialog.Builder(this).setTitle("➕ 12 equipos de las fotos")
+            .setMessage(sb + "\nLos que ya estén contados no se repiten.")
+            .setPositiveButton("AÑADIR", (d, w) -> {
+                int nuevas = 0, repetidas = 0;
+                for (String[] e : eq) {
+                    final String clave = e[0], sr = e[1];
+                    if (almacen.buscarPorRaw(sr) != null) { repetidas++; continue; }
+                    String nom = Almacen.nombreConocido(clave);
+                    if (clave.equals("00530166")) nom = "FTTH-ACOM.EXT. 1FO 80 m (00530166)";
+                    else if (clave.equals("88412546")) nom = "Equipo Movistar+ (88412546)";
+                    Almacen.Item it = almacen.buscar(clave);
+                    if (it == null) almacen.crear(clave, nom, sr);
+                    else almacen.sumar(clave, sr);
+                    Almacen.Item n = almacen.buscar(clave);
+                    pila("ENTRA", "", clave, n != null ? n.nombre : clave, sr);
+                    nuevas++;
+                }
+                getSharedPreferences("ordenes", MODE_PRIVATE).edit().putBoolean("fotos12_v262", true).apply();
+                aviso("✓ Añadidos " + nuevas + (repetidas > 0 ? " · " + repetidas + " ya estaban" : ""));
+                mostrarAlmacen();
+            }).setNegativeButton("AHORA NO", null).show();
     }
 
     private void anadirTresRoutersFotos() {
