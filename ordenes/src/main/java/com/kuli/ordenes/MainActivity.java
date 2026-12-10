@@ -59,7 +59,7 @@ import java.util.concurrent.Executors;
 // KULI ORDENES: escribes el nº de orden, haces la foto del material y la app la guarda
 // en una carpeta de esa orden con el nº de orden, el día y la hora escritos encima.
 public class MainActivity extends Activity {
-    static final String AUTORIDAD = "com.kuli.ordenes.fotos";
+    static final String AUTORIDAD = BuildConfig.APPLICATION_ID + ".fotos";
     static final int PIDE_FOTO = 1, PIDE_GALERIA = 2, PERMISO = 3;
     static final int LADO_MAX = 3200; // calidad suficiente para leer etiquetas y códigos
 
@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        File nueva = new File(Environment.getExternalStorageDirectory(), "Almacen de Rafa");
+        File nueva = new File(Environment.getExternalStorageDirectory(), "" + BuildConfig.RAIZ + "");
         File vieja = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "KULI ORDENES");
         if (!nueva.exists() && vieja.exists()) vieja.renameTo(nueva); // pasa lo que ya tenías a la carpeta nueva
         raiz = (nueva.exists() || nueva.mkdirs()) ? nueva : vieja;
@@ -199,7 +199,7 @@ public class MainActivity extends Activity {
         final File[] fs = dir.listFiles((x, n) -> n.toLowerCase(Locale.ROOT).endsWith(".txt"));
         if (fs == null || fs.length == 0) {
             new AlertDialog.Builder(this).setTitle("No hay albaranes")
-                .setMessage("Guarda el archivo del albarán en la carpeta «Almacen de Rafa / Albaranes» del móvil y vuelve a pulsar.")
+                .setMessage("Guarda el archivo del albarán en la carpeta «" + BuildConfig.RAIZ + " / Albaranes» del móvil y vuelve a pulsar.")
                 .setPositiveButton("OK", null).show();
             return;
         }
@@ -471,7 +471,7 @@ public class MainActivity extends Activity {
                 ex.mkdirs();
                 try (FileOutputStream o = new FileOutputStream(new File(ex, nombre))) { o.write(sb.toString().getBytes("UTF-8")); }
                 final int total = filas.size();
-                final Uri uri = Uri.parse("content://com.kuli.ordenes.fotos/" + Uri.encode(nombre));
+                final Uri uri = Uri.parse("content://" + AUTORIDAD + "/" + Uri.encode(nombre));
                 if (auto) {
                     getSharedPreferences("kuli_cierre_mes", MODE_PRIVATE).edit().putString("ultimo", nombre.substring(9, 16)).apply();
                     runOnUiThread(() -> { if (total > 0) avisoLargo("📁 Mes cerrado: Excel de " + nombre.substring(9, 16) + " guardado en la carpeta Excel (" + total + " líneas). Puedes enviarlo desde 📊 Excel del mes → El mes pasado"); });
@@ -612,7 +612,7 @@ public class MainActivity extends Activity {
     private void sembrarAlbaranesCargados() {
         try {
             android.content.SharedPreferences sp = getSharedPreferences("kuli_albaranes", MODE_PRIVATE);
-            if (sp.getBoolean("sembrado", false)) return;
+            if (BuildConfig.EQUIPO || sp.getBoolean("sembrado", false)) return;
             java.util.HashSet<String> ids = new java.util.HashSet<>(sp.getStringSet("ids", new java.util.HashSet<String>()));
             for (String linea : CUADRE_ALB) ids.add("26/" + linea.split("\\|")[0]);
             sp.edit().putStringSet("ids", ids).putBoolean("sembrado", true).apply();
@@ -1503,7 +1503,7 @@ public class MainActivity extends Activity {
         abajo.addView(etq, new LinearLayout.LayoutParams(dp(54), dp(44)));
         Button borrar = boton("🗑", false);
         borrar.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("¿Borrar esta foto?")
-            .setMessage("Se guarda 7 días en la Papelera de «Almacen de Rafa» por si te arrepientes.")
+            .setMessage("Se guarda 7 días en la Papelera de «" + BuildConfig.RAIZ + "» por si te arrepientes.")
             .setPositiveButton("BORRAR", (d, w) -> {
                 if (enviarAPapelera(f)) {
                     MediaScannerConnection.scanFile(this, new String[]{f.getAbsolutePath()}, null, null);
@@ -1653,7 +1653,7 @@ public class MainActivity extends Activity {
     
     private void registrarPendienteReponer(String orden, String cod, String nombre, String raw) {
         try {
-            File f = new File(android.os.Environment.getExternalStorageDirectory(), "Almacen de Rafa/pendiente_reponer.txt");
+            File f = new File(android.os.Environment.getExternalStorageDirectory(), "" + BuildConfig.RAIZ + "/pendiente_reponer.txt");
             f.getParentFile().mkdirs();
             String fecha = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.US).format(new java.util.Date());
             String linea = fecha + " | Orden: " + orden + " | " + cod + " | " + nombre + (raw != null && !raw.isEmpty() ? " | Serie: " + raw : "") + "\n";
@@ -1697,13 +1697,13 @@ public class MainActivity extends Activity {
                 if (basura.isEmpty() && vacias.isEmpty()) {
                     new AlertDialog.Builder(this)
                         .setTitle("✨ Móvil limpio")
-                        .setMessage("No hay APKs duplicadas, temporales ni carpetas vacías obsoletas.\n\nTus carpetas Almacen de Rafa, Music y DCIM están intactas.")
+                        .setMessage("No hay APKs duplicadas, temporales ni carpetas vacías obsoletas.\n\nTus carpetas " + BuildConfig.RAIZ + ", Music y DCIM están intactas.")
                         .setPositiveButton("Aceptar", null).show();
                     return;
                 }
                 new AlertDialog.Builder(this)
                     .setTitle("🧹 Limpieza segura disponible")
-                    .setMessage(resumen.toString() + "\n(Protegidas: Almacen de Rafa, Music, DCIM y Documents)")
+                    .setMessage(resumen.toString() + "\n(Protegidas: " + BuildConfig.RAIZ + ", Music, DCIM y Documents)")
                     .setPositiveButton("🗑️ Mover a papelera", (d, w) -> {
                         int borrados = 0;
                         // PAPELERA-KULI
@@ -1724,7 +1724,7 @@ public class MainActivity extends Activity {
         if (dir == null || !dir.isDirectory() || nivel > 4) return;
         String path = dir.getAbsolutePath();
         if (path.contains("/Android") || path.contains("/DCIM") || path.contains("/Music")
-            || path.contains("/Almacen de Rafa") || path.contains("/Documents") || path.contains("/Pictures")) return;
+            || path.contains("/" + BuildConfig.RAIZ + "") || path.contains("/Documents") || path.contains("/Pictures")) return;
         File[] hijos = dir.listFiles();
         if (hijos == null) return;
         if (hijos.length == 0 && nivel > 0) {
@@ -1777,7 +1777,7 @@ public class MainActivity extends Activity {
                 String fecha = new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(new java.util.Date());
                 String linea = fecha + " | Orden: " + ord + " | " + tipo + " | Serie: " + serie + " | Motivo: " + mot + "\n";
                 try {
-                    File base = new File(android.os.Environment.getExternalStorageDirectory(), "Almacen de Rafa");
+                    File base = new File(android.os.Environment.getExternalStorageDirectory(), "" + BuildConfig.RAIZ + "");
                     base.mkdirs();
                     File fAv = new File(base, "averiados_devolver.txt");
                     java.io.FileWriter fw = new java.io.FileWriter(fAv, true);
@@ -1799,7 +1799,7 @@ public class MainActivity extends Activity {
     }
 
     private void verEquiposAveriados() {
-        File fAv = new File(new File(android.os.Environment.getExternalStorageDirectory(), "Almacen de Rafa"), "averiados_devolver.txt");
+        File fAv = new File(new File(android.os.Environment.getExternalStorageDirectory(), "" + BuildConfig.RAIZ + ""), "averiados_devolver.txt");
         String contenido = "";
         if (fAv.exists()) {
             try {
@@ -1833,7 +1833,7 @@ public class MainActivity extends Activity {
 
     private void verPendienteReponer() {
         try {
-            File f = new File(android.os.Environment.getExternalStorageDirectory(), "Almacen de Rafa/pendiente_reponer.txt");
+            File f = new File(android.os.Environment.getExternalStorageDirectory(), "" + BuildConfig.RAIZ + "/pendiente_reponer.txt");
             String texto = "";
             int count = 0;
             if (f.exists()) {
@@ -2168,9 +2168,11 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lq = new LinearLayout.LayoutParams(0, dp(46), 1f);
         lq.leftMargin = dp(8);
         fila3.addView(cua, lq);
-        Button cua2 = boton("📊 Cuadre desde el 09/11", false);
-        cua2.setOnClickListener(v -> cuadreDesdeInicio());
-        p.addView(cua2, margen(-1, dp(46), 8));
+        if (!BuildConfig.EQUIPO) { // V263: el cuadre desde el 09/11 lleva TUS albaranes
+            Button cua2 = boton("📊 Cuadre desde el 09/11", false);
+            cua2.setOnClickListener(v -> cuadreDesdeInicio());
+            p.addView(cua2, margen(-1, dp(46), 8));
+        }
         Button des3 = boton("↶ Deshacer", false);
         des3.setOnClickListener(v -> deshacer());
         LinearLayout.LayoutParams lz = new LinearLayout.LayoutParams(0, dp(46), 1f);
@@ -2193,13 +2195,13 @@ public class MainActivity extends Activity {
         fila4.addView(his, lh);
         p.addView(fila4, margen(-1, -2, 8));
         // V262: añadir de golpe los 12 equipos de las fotos (una sola vez)
-        if (!getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos12_v262", false)) {
+        if (!BuildConfig.EQUIPO && !getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos12_v262", false)) {
             Button r12 = boton("➕  Añadir 12 equipos de las fotos", true);
             r12.setOnClickListener(v -> anadirDocePorFotos());
             p.addView(r12, margen(-1, dp(46), 8));
         }
         // V255: añadir de golpe los 3 routers de las fotos de las cajas (una sola vez)
-        if (!getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos3_routers", false)) {
+        if (!BuildConfig.EQUIPO && !getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos3_routers", false)) {
             Button r3 = boton("➕  Añadir 3 routers de las fotos", true);
             r3.setOnClickListener(v -> anadirTresRoutersFotos());
             p.addView(r3, margen(-1, dp(46), 8));
@@ -2208,7 +2210,7 @@ public class MainActivity extends Activity {
         final String[] quitarSeries = {"88FEB6884460", "88FEB68185A0"};
         boolean hayQuitar = false;
         for (String sr : quitarSeries) if (almacen.buscarPorRaw(sr) != null) hayQuitar = true;
-        if (hayQuitar) {
+        if (hayQuitar && !BuildConfig.EQUIPO) {
             Button rq = boton("🗑  Quitar 2 routers que no tengo", false);
             rq.setOnClickListener(v -> quitarRoutersQueNoTengo(quitarSeries));
             p.addView(rq, margen(-1, dp(46), 8));
@@ -2943,7 +2945,7 @@ public class MainActivity extends Activity {
                     z.write(resumenOrden(orden).getBytes("UTF-8"));
                     z.closeEntry();
                 }
-                final Uri uri = Uri.parse("content://com.kuli.ordenes.fotos/" + Uri.encode(nombreZip));
+                final Uri uri = Uri.parse("content://" + AUTORIDAD + "/" + Uri.encode(nombreZip));
                 runOnUiThread(() -> {
                     Intent i = new Intent(Intent.ACTION_SEND);
                     i.setType("application/zip");
@@ -3209,7 +3211,7 @@ public class MainActivity extends Activity {
                 final String nombre = "Informe_" + titulo.replaceAll("[^A-Za-z0-9_-]", "_") + ".pdf";
                 try (FileOutputStream o = new FileOutputStream(new File(dirT, nombre))) { doc.writeTo(o); }
                 doc.close();
-                final Uri uri = Uri.parse("content://com.kuli.ordenes.fotos/" + Uri.encode(nombre));
+                final Uri uri = Uri.parse("content://" + AUTORIDAD + "/" + Uri.encode(nombre));
                 runOnUiThread(() -> {
                     Intent it = new Intent(Intent.ACTION_SEND);
                     it.setType("application/pdf");
