@@ -28,6 +28,16 @@ jobs:
       - name: Compilar
         run: gradle assembleDebug --no-daemon --no-configuration-cache --console=plain
 
+      # V263: versión para compañeros (si falla, no estropea la normal)
+      - name: Guardar APK normal de ordenes
+        run: mkdir -p /tmp/guardado && cp ordenes/build/outputs/apk/debug/ordenes-debug.apk /tmp/guardado/
+      - name: Compilar ordenes versión equipo
+        continue-on-error: true
+        run: gradle :ordenes:assembleDebug -Pequipo=true --no-daemon --no-configuration-cache --console=plain
+      - name: Recuperar APK normal de ordenes
+        if: always()
+        run: cp /tmp/guardado/ordenes-debug.apk ordenes/build/outputs/apk/debug/ordenes-debug.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: KULI-apks
@@ -35,6 +45,7 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             fotos/build/outputs/apk/debug/fotos-debug.apk
             ordenes/build/outputs/apk/debug/ordenes-debug.apk
+            ordenes/build/outputs/apk/debug/ordenes-equipo-debug.apk
             boveda/build/outputs/apk/debug/boveda-debug.apk
             familia/build/outputs/apk/debug/familia-debug.apk
 
@@ -47,6 +58,7 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             fotos/build/outputs/apk/debug/fotos-debug.apk
             ordenes/build/outputs/apk/debug/ordenes-debug.apk
+            ordenes/build/outputs/apk/debug/ordenes-equipo-debug.apk
             boveda/build/outputs/apk/debug/boveda-debug.apk
             familia/build/outputs/apk/debug/familia-debug.apk
           make_latest: true
