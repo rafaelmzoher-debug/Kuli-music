@@ -40,7 +40,7 @@ final class Almacen {
 
     synchronized void cargar() {
         try {
-            File ext = new File("/sdcard/Almacen de Rafa/almacen.json");
+            File ext = new File("/sdcard/" + BuildConfig.RAIZ + "/almacen.json");
             if (ext.exists() && !archivo.exists()) { // V223: solo si no hay almacén; nunca pisa uno que ya existe
                 try (InputStream in = new FileInputStream(ext); java.io.OutputStream out = new java.io.FileOutputStream(archivo)) {
                     byte[] buf = new byte[4096]; int n;
