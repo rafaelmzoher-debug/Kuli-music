@@ -884,7 +884,7 @@ public class MainActivity extends Activity {
             : "\u2601\ufe0f \u00daltima copia en el NAS: " + new java.text.SimpleDateFormat("dd/MM HH:mm", Locale.ROOT).format(new java.util.Date(nasOk));
         TextView nasV = texto(txtNas, 12, (nasOk == 0 || horas > 24) ? android.graphics.Color.rgb(217, 48, 37) : GRIS, false);
         nasV.setGravity(Gravity.CENTER);
-        p.addView(nasV);
+        if (!BuildConfig.EQUIPO) p.addView(nasV);
 
         final EditText orden = campo("Nº de orden", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         final TextView hintOrden = texto("", 12, GRIS, false);
@@ -994,7 +994,7 @@ public class MainActivity extends Activity {
 
         final android.content.SharedPreferences prefs = getSharedPreferences("ordenes", MODE_PRIVATE);
         long ok = prefs.getLong("nas_ok", 0);
-        if (ok == 0 || System.currentTimeMillis() - ok > 86400000L) {
+        if (!BuildConfig.EQUIPO && (ok == 0 || System.currentTimeMillis() - ok > 86400000L)) {
             TextView an = texto("⚠ Sin copia al NAS " + (ok == 0 ? "todavía" : "desde " + formatoCorto(ok)) + ". Conéctate al wifi de casa.", 13, Color.rgb(255, 190, 90), true);
             an.setPadding(dp(4), dp(4), dp(4), dp(4));
             p.addView(an);
@@ -2143,7 +2143,7 @@ public class MainActivity extends Activity {
         nas.setOnClickListener(v -> respaldoNas(true));
         LinearLayout.LayoutParams ln = new LinearLayout.LayoutParams(0, dp(46), 1f);
         ln.leftMargin = dp(10);
-        fila2.addView(nas, ln);
+        if (!BuildConfig.EQUIPO) fila2.addView(nas, ln); // V264: sin NAS en la versión equipo
         p.addView(fila2, margen(-1, -2, 8));
         Button exi = boton("📋  Existencias (por antigüedad)", false);
         exi.setOnClickListener(v -> mostrarExistencias());
@@ -2182,7 +2182,7 @@ public class MainActivity extends Activity {
         LinearLayout fila4 = new LinearLayout(this);
         Button rec = boton("⬇ NAS", false);
         rec.setOnClickListener(v -> recuperarNas());
-        fila4.addView(rec, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        if (!BuildConfig.EQUIPO) fila4.addView(rec, new LinearLayout.LayoutParams(0, dp(46), 1f));
         Button cop = boton("🛟 Copias", false);
         cop.setOnClickListener(v -> mostrarCopias());
         LinearLayout.LayoutParams lc = new LinearLayout.LayoutParams(0, dp(46), 1f);
