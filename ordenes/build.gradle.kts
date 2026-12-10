@@ -1,4 +1,7 @@
-8plugins { id("com.android.application") }
+plugins { id("com.android.application") }
+// V263: con -Pequipo=true sale la versión para compañeros (otro paquete, otra carpeta, sin tu NAS ni tus albaranes).
+val equipo = project.hasProperty("equipo")
+if (equipo) { base.archivesName.set("ordenes-equipo") }
 android {
     signingConfigs {
         getByName("debug") {
@@ -17,12 +20,17 @@ android {
     namespace = "com.kuli.ordenes"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.kuli.ordenes"
+        applicationId = if (equipo) "com.kuli.ordenes.equipo" else "com.kuli.ordenes"
+        buildConfigField("boolean", "EQUIPO", equipo.toString())
+        buildConfigField("String", "RAIZ", if (equipo) "\"Almacen Circet\"" else "\"Almacen de Rafa\"")
+        buildConfigField("String", "IP_NAS", if (equipo) "\"\"" else "\"192.168.1.46\"")
+        manifestPlaceholders["etiqueta"] = if (equipo) "CIRCET ORDENES EQUIPO" else "CIRCET ORDENES"
         minSdk = 26
         targetSdk = 28
-        versionCode = 75
-        versionName = "2.62"
+        versionCode = 76
+        versionName = "2.63"
     }
+    buildFeatures { buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 dependencies {
