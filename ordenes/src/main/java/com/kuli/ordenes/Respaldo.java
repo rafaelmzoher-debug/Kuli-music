@@ -25,8 +25,8 @@ import java.util.EnumSet;
 
 // Copia de seguridad de la carpeta «Almacen de Rafa» en el NAS (carpeta Public/Almacen de Rafa).
 final class Respaldo {
-    static final String CARPETA = "Almacen de Rafa";
-    static final String IP_DEFECTO = "192.168.1.46";
+    static final String CARPETA = BuildConfig.RAIZ;
+    static final String IP_DEFECTO = BuildConfig.IP_NAS;
 
     private interface Tarea<T> { T ejecutar(DiskShare disco) throws Exception; }
 
