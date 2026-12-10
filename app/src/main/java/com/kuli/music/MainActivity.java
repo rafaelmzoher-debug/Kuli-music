@@ -4257,7 +4257,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void lanzarEnTele(final CastDlna.Tele tele, final Uri uri) {
+    private void lanzarEnTele(final CastDlna.Tele tele, final Uri uri) { lanzarEnTele(tele, uri, false); }
+
+    // V379: avisa antes de enviar si el archivo lleva algo que las Samsung de unos años no reproducen.
+    private void lanzarEnTele(final CastDlna.Tele tele, final Uri uri, final boolean forzar) {
         final String ip = CastDlna.ipLocal();
         if (ip == null) { aviso("El móvil no está en una wifi"); return; }
         aviso("Enviando a " + tele.nombre + "…");
@@ -4267,6 +4270,23 @@ public class MainActivity extends Activity {
                 diag("CAST Enviando a «" + tele.nombre + "» desde la IP " + ip);
                 final CastDlna.Fuente f = fuenteDeUri(uri);
                 if (f.tamano() <= 0) throw new java.io.IOException("No puedo leer el tamaño de ese vídeo");
+                final String previo = infoCodecs(uri);
+                final StringBuilder malos = new StringBuilder();
+                if (previo.contains("10 bits")) malos.append("• Vídeo de 10 bits (la tele sólo reproduce 8 bits)\n");
+                if (previo.contains("AV1")) malos.append("• Vídeo AV1 (la tele no lo entiende)\n");
+                if (previo.contains("VP9")) malos.append("• Vídeo VP9 (la tele no lo entiende)\n");
+                if (previo.contains("H.265")) malos.append("• Vídeo H.265 (muchas Samsung no lo reproducen)\n");
+                if (previo.contains("Opus")) malos.append("• Audio Opus (la tele no lo entiende)\n");
+                if (previo.contains("DTS") || previo.contains("TrueHD")) malos.append("• Audio DTS/TrueHD (muchas teles no lo reproducen)\n");
+                if (malos.length() > 0 && !forzar) {
+                    diag("CAST Aviso previo: " + previo + " → " + malos.toString().replace("\n", " "));
+                    runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("⚠️ Puede que la tele no lo reproduzca")
+                        .setMessage("Este archivo es:\n" + previo + "\n\nProblemas:\n" + malos
+                            + "\nLo seguro: conviértelo a H.264 de 8 bits con audio AAC en MP4 (HandBrake, preset «Fast 1080p30»), o usa «Smart View» (ajustes rápidos del móvil).")
+                        .setPositiveButton("ENVIAR IGUAL", (d, w) -> lanzarEnTele(tele, uri, true))
+                        .setNegativeButton("CANCELAR", null).show());
+                    return;
+                }
                 pararCast(false);
                 castServidor = new CastDlna.Servidor(f);
                 castTele = tele;
@@ -4277,7 +4297,7 @@ public class MainActivity extends Activity {
                     castLock.acquire(4 * 60 * 60 * 1000L);
                 } catch (Exception ignorar) { }
                 String url = "http://" + ip + ":" + castServidor.puerto + castServidor.ruta;
-                final String codecs = infoCodecs(uri);
+                final String codecs = previo;
                 diag("CAST Archivo: " + codecs + " · " + f.tipo() + " · " + (f.tamano() / 1048576) + " MB");
                 diag("CAST La tele acepta (según ella): " + CastDlna.protocolos(tele));
                 try {
