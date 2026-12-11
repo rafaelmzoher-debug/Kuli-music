@@ -138,8 +138,63 @@ public class MainActivity extends Activity {
         if (ordenAbierta != null || enAlmacen) mostrarInicio(); else super.onBackPressed();
     }
 
+    // ---------- V265: seguridad de la versión equipo (bloqueo del móvil + caducidad) ----------
+    private static final int PIDE_CLAVE = 9091;
+    private static boolean desbloqueado = false, pidiendoClave = false, caducadaMostrada = false, avisoCadDado = false;
+    private static long ultimaPausa = 0;
+
+    private static long fechaCaducidad() {
+        java.util.Calendar c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Madrid"));
+        c.clear();
+        c.set(2027, java.util.Calendar.MARCH, 31, 23, 59, 59);
+        return c.getTimeInMillis();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (BuildConfig.EQUIPO) seguridadEquipo();
+    }
+
+    private void seguridadEquipo() {
+        long ahora = System.currentTimeMillis();
+        long cad = fechaCaducidad();
+        if (ahora > cad) {
+            if (!caducadaMostrada) {
+                caducadaMostrada = true;
+                new AlertDialog.Builder(this).setTitle("⌛ Versión caducada")
+                    .setMessage("Esta versión caducó el 31/03/2027.\n\nPide la última versión a Rafa e instálala encima: no pierdes nada.")
+                    .setCancelable(false)
+                    .setPositiveButton("CERRAR", (d, w) -> { caducadaMostrada = false; finish(); }).show();
+            }
+            return;
+        }
+        if (cad - ahora < 15L * 86400000L && !avisoCadDado) {
+            avisoCadDado = true;
+            aviso("Esta versión caduca el 31/03/2027. Pide la nueva a Rafa.");
+        }
+        if (pidiendoClave) return;
+        if (desbloqueado && ahora - ultimaPausa < 5 * 60000L) return;
+        desbloqueado = false;
+        try {
+            android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            if (km != null && km.isDeviceSecure()) {
+                Intent i = km.createConfirmDeviceCredentialIntent("CIRCET ORDENES EQUIPO", "Desbloquea para entrar");
+                if (i != null) {
+                    pidiendoClave = true;
+                    startActivityForResult(i, PIDE_CLAVE);
+                    return;
+                }
+            }
+        } catch (Exception ignorar) { }
+        new AlertDialog.Builder(this).setTitle("🔒 Falta el bloqueo del móvil")
+            .setMessage("Para usar esta app el móvil debe tener PIN, patrón o huella (Ajustes → Seguridad → Bloqueo de pantalla).\n\nPonlo y vuelve a abrir la app.")
+            .setCancelable(false)
+            .setPositiveButton("CERRAR", (d, w) -> finish()).show();
+    }
+
     @Override protected void onPause() {
         super.onPause();
+        if (!pidiendoClave) ultimaPausa = System.currentTimeMillis();
         try {
             android.content.SharedPreferences sp = getSharedPreferences("ordenes", MODE_PRIVATE);
             long ahora = System.currentTimeMillis();
@@ -174,6 +229,7 @@ public class MainActivity extends Activity {
     }
 
     private void respaldoNas(final boolean manual) {
+        if (BuildConfig.EQUIPO) return; // V265: la versión equipo no tiene NAS
         if (manual) aviso("Copiando al NAS…");
         hilos.execute(() -> {
             try {
@@ -4205,6 +4261,12 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int cod, int res, Intent datos) {
         super.onActivityResult(cod, res, datos);
+        if (cod == PIDE_CLAVE) {
+            pidiendoClave = false;
+            if (res == RESULT_OK) { desbloqueado = true; ultimaPausa = System.currentTimeMillis(); }
+            else finish();
+            return;
+        }
         if (cod == PIDE_ESCANER) {
             Consumer<String> l = escAlLeer;
             Runnable t = escAlTerminar;
