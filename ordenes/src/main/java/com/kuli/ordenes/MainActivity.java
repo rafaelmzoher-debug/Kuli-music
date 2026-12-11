@@ -2250,6 +2250,12 @@ public class MainActivity extends Activity {
         lh.leftMargin = dp(8);
         fila4.addView(his, lh);
         p.addView(fila4, margen(-1, -2, 8));
+        // V266: otros 10 equipos de las fotos del 11/12
+        if (!BuildConfig.EQUIPO && !getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos10_v266", false)) {
+            Button r10 = boton("➕  Añadir 10 equipos de las fotos (nuevas)", true);
+            r10.setOnClickListener(v -> anadirDiezPorFotos());
+            p.addView(r10, margen(-1, dp(46), 8));
+        }
         // V262: añadir de golpe los 12 equipos de las fotos (una sola vez)
         if (!BuildConfig.EQUIPO && !getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos12_v262", false)) {
             Button r12 = boton("➕  Añadir 12 equipos de las fotos", true);
@@ -2429,15 +2435,26 @@ public class MainActivity extends Activity {
 
     // V262: 12 etiquetas de las fotos: {código, serie}
     private void anadirDocePorFotos() {
-        final String[][] eq = {
+        anadirPorFotos("12", "fotos12_v262", new String[][] {
             {"00530166", "25/000793"},
             {"88412546", "189C2702DE94"}, {"88412546", "F88B379131CC"}, {"88412546", "A89FECFB8743"},
             {"00415959", "B014DF25A5D0"}, {"00413012", "88337453D620"},
             {"00412967", "88FEB68139A0"}, {"00412967", "88FEB680A340"}, {"00412967", "88FEB6887CA0"},
-            {"00412967", "88FEB605AB10"}, {"00412967", "88FEB604F5D0"}, {"00412967", "88FEB6055E40"}};
+            {"00412967", "88FEB605AB10"}, {"00412967", "88FEB604F5D0"}, {"00412967", "88FEB6055E40"}});
+    }
+
+    private void anadirDiezPorFotos() {
+        anadirPorFotos("10", "fotos10_v266", new String[][] {
+            {"88412546", "F88B3799645F"}, {"88412546", "F88B37925802"}, {"88412546", "189C27094669"},
+            {"00413012", "88FEB63DC200"}, {"00413012", "88FEB63D9140"},
+            {"00412967", "88FEB66F1110"}, {"00412967", "883374D3CE20"}, {"00412967", "88FEB670C000"},
+            {"00415959", "B014DF2488F4"}, {"00415959", "B014DF24898C"}});
+    }
+
+    private void anadirPorFotos(final String cuantos, final String pref, final String[][] eq) {
         final StringBuilder sb = new StringBuilder();
         for (int k = 0; k < eq.length; k++) sb.append(k + 1).append(") ").append(eq[k][0]).append("  ").append(eq[k][1]).append("\n");
-        new AlertDialog.Builder(this).setTitle("➕ 12 equipos de las fotos")
+        new AlertDialog.Builder(this).setTitle("➕ " + cuantos + " equipos de las fotos")
             .setMessage(sb + "\nLos que ya estén contados no se repiten.")
             .setPositiveButton("AÑADIR", (d, w) -> {
                 int nuevas = 0, repetidas = 0;
@@ -2454,7 +2471,7 @@ public class MainActivity extends Activity {
                     pila("ENTRA", "", clave, n != null ? n.nombre : clave, sr);
                     nuevas++;
                 }
-                getSharedPreferences("ordenes", MODE_PRIVATE).edit().putBoolean("fotos12_v262", true).apply();
+                getSharedPreferences("ordenes", MODE_PRIVATE).edit().putBoolean(pref, true).apply();
                 aviso("✓ Añadidos " + nuevas + (repetidas > 0 ? " · " + repetidas + " ya estaban" : ""));
                 mostrarAlmacen();
             }).setNegativeButton("AHORA NO", null).show();
