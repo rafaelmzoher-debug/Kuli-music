@@ -41,6 +41,18 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        // V1.9: si la app se cierra por un error, lo apunta y se lo enseña la próxima vez
+        final Thread.UncaughtExceptionHandler previo = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((th, e) -> {
+            try {
+                java.io.StringWriter sw = new java.io.StringWriter();
+                e.printStackTrace(new java.io.PrintWriter(sw));
+                String tx = sw.toString();
+                getSharedPreferences("orden_fallo", MODE_PRIVATE).edit()
+                    .putString("fallo", tx.substring(0, Math.min(1400, tx.length()))).commit();
+            } catch (Throwable ignorar) { }
+            if (previo != null) previo.uncaughtException(th, e);
+        });
         ScrollView scroll = new ScrollView(this);
         scroll.setBackground(new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[]{android.graphics.Color.rgb(6, 22, 46), android.graphics.Color.rgb(13, 46, 88), android.graphics.Color.rgb(6, 20, 42)}));
         LinearLayout p = new LinearLayout(this);
@@ -50,7 +62,9 @@ public class MainActivity extends Activity {
 
         p.addView(texto("📷", 56, DORADO, true), centro());
         p.addView(texto("KULI FOTOS", 26, Color.WHITE, true), centro());
-        p.addView(texto("TUS RECUERDOS · SOLO PERSONAS · v2.0", 13, GRIS, false), centro());
+        String verApp = "";
+        try { verApp = " · v" + getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Throwable ignorar) { }
+        p.addView(texto("TUS RECUERDOS · PERSONAS Y ANIMALES" + verApp, 13, GRIS, false), centro());
 
         estado = texto("Mirando tus fotos…", 18, Color.WHITE, true);
         p.addView(estado, margen(centro(), 36));
@@ -112,6 +126,12 @@ fila2.addView(nas, lpCol); p.addView(fila2);
         p.addView(texto("Se guardan en  FOTOS KULI / año / mes / origen\n(Camara, WhatsApp, Capturas…).\nLas que ya están copiadas no se repiten.", 12, GRIS, false),
                 margen(centro(), 26));
         setContentView(scroll);
+        final String fallo = getSharedPreferences("orden_fallo", MODE_PRIVATE).getString("fallo", "");
+        if (!fallo.isEmpty()) {
+            getSharedPreferences("orden_fallo", MODE_PRIVATE).edit().clear().apply();
+            new AlertDialog.Builder(this).setTitle("⚠ La app se cerró por este error")
+                .setMessage(fallo).setPositiveButton("CERRAR", null).show();
+        }
         pintarAuto();
         pedirPermiso();
     }
