@@ -102,6 +102,12 @@ fila2.addView(nas, lpCol); p.addView(fila2);
         Button btnCapturas = boton("🧹 Limpiar capturas", false);
         btnCapturas.setOnClickListener(v -> abrirGestorCapturas());
         p.addView(btnCapturas);
+        Button btnOrdenar = boton("🗂  Ordenar mi galería", false);
+        btnOrdenar.setOnClickListener(v -> ordenarGaleria());
+        p.addView(btnOrdenar);
+        Button btnDevolver = boton("↩  Devolver «Otras» a su sitio", false);
+        btnDevolver.setOnClickListener(v -> devolverOtras());
+        p.addView(btnDevolver);
 
         p.addView(texto("Se guardan en  FOTOS KULI / año / mes / origen\n(Camara, WhatsApp, Capturas…).\nLas que ya están copiadas no se repiten.", 12, GRIS, false),
                 margen(centro(), 26));
@@ -504,6 +510,189 @@ fila2.addView(nas, lpCol); p.addView(fila2);
 
     private static final int REQ_ELEGIR_FOTO = 7741;
 
+    // ---------- V1.7: ordenar la galería ----------
+    // Se quedan: fotos de personas, de animales, dudosas y todos los vídeos. Lo demás se MUEVE (no se borra) a «KULI Otras».
+    private static final int REQ_MOVER = 9777;
+    private static final String CARPETA_OTRAS = "Pictures/KULI Otras/";
+    private volatile boolean ordenando = false;
+    private final AtomicBoolean cancelarOrden = new AtomicBoolean(false);
+    private final java.util.ArrayList<android.net.Uri> colaMover = new java.util.ArrayList<>();
+    private java.util.ArrayList<android.net.Uri> loteActual = new java.util.ArrayList<>();
+    private final java.util.HashMap<String, String> origenes = new java.util.HashMap<>();
+    private boolean modoDevolver = false;
+    private int movidasTotal = 0, fallosTotal = 0, totalMover = 0;
+
+    private java.io.File archivoLog() { return new java.io.File(getFilesDir(), "otras_log.txt"); }
+
+    private void ordenarGaleria() {
+        if (copiando || ordenando) { aviso("Espera a que termine lo que está haciendo"); return; }
+        if (!tienePermiso()) { pedirPermiso(); aviso("Concede el permiso y vuelve a pulsar"); return; }
+        if (android.os.Build.VERSION.SDK_INT < 30) { aviso("Esto necesita Android 11 o superior"); return; }
+        new AlertDialog.Builder(this).setTitle("🗂 Ordenar mi galería")
+            .setMessage("Reviso todas las fotos y vídeos del móvil.\n\n• Se quedan donde están: fotos de personas, de animales, las dudosas y todos los vídeos.\n• Las demás (paisajes, documentos, capturas, memes…) se MUEVEN a la carpeta «KULI Otras». No se borra nada y puedes devolverlas con «Devolver Otras».\n\nTarda un rato. Deja la pantalla encendida.")
+            .setPositiveButton("REVISAR", (d, w) -> revisarGaleria())
+            .setNegativeButton("CANCELAR", null).show();
+    }
+
+    private void revisarGaleria() {
+        ordenando = true;
+        cancelarOrden.set(false);
+        estado.setText("Revisando tu galería…");
+        detalle.setText("Deja la pantalla encendida");
+        new Thread(() -> {
+            final java.util.ArrayList<CopiaFotos.Item> todas = CopiaFotos.todas(this);
+            final int total = todas.size();
+            final int[] c = new int[5]; // 0 personas, 1 animales, 2 dudosas, 3 vídeos, 4 otras
+            final java.util.ArrayList<android.net.Uri> otras = new java.util.ArrayList<>();
+            int hechas = 0;
+            for (CopiaFotos.Item it : todas) {
+                if (cancelarOrden.get()) break;
+                hechas++;
+                if (it.video) { c[3]++; continue; }
+                int tipo;
+                try { tipo = CopiaFotos.clasificarPersonaOAnimal(this, it); } catch (Throwable e) { tipo = 3; }
+                if (tipo == 1) c[0]++;
+                else if (tipo == 2) c[1]++;
+                else if (tipo == 3) c[2]++;
+                else { c[4]++; otras.add(it.uri); }
+                if (hechas % 15 == 0) {
+                    final int h = hechas;
+                    runOnUiThread(() -> detalle.setText("Mirando " + h + " de " + total));
+                }
+            }
+            final boolean parado = cancelarOrden.get();
+            runOnUiThread(() -> {
+                ordenando = false;
+                estado.setText(parado ? "Parado" : "✓ Revisión terminada");
+                detalle.setText("");
+                String t = "Personas: " + c[0] + "\nAnimales: " + c[1] + "\nDudosas (se quedan): " + c[2]
+                    + "\nVídeos: " + c[3] + "\nOtras (ni personas ni animales): " + c[4];
+                if (otras.isEmpty()) {
+                    new AlertDialog.Builder(this).setTitle("🗂 Resultado").setMessage(t + "\n\nNo hay nada que mover.")
+                        .setPositiveButton("CERRAR", null).show();
+                    return;
+                }
+                new AlertDialog.Builder(this).setTitle("🗂 Resultado").setMessage(t
+                    + "\n\n¿Muevo las " + otras.size() + " «Otras» a la carpeta «KULI Otras»?\nNo se borra nada y se pueden devolver.")
+                    .setPositiveButton("MOVER " + otras.size(), (d, w) -> empezarMover(otras, false))
+                    .setNegativeButton("NO MOVER", null).show();
+            });
+        }).start();
+    }
+
+    private void devolverOtras() {
+        if (ordenando) { aviso("Espera a que termine lo que está haciendo"); return; }
+        if (android.os.Build.VERSION.SDK_INT < 30) { aviso("Esto necesita Android 11 o superior"); return; }
+        final java.util.ArrayList<android.net.Uri> lista = new java.util.ArrayList<>();
+        origenes.clear();
+        try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(archivoLog()), "UTF-8"))) {
+            String l;
+            while ((l = br.readLine()) != null) {
+                int k = l.indexOf('|');
+                if (k <= 0) continue;
+                lista.add(android.net.Uri.parse(l.substring(0, k)));
+                origenes.put(l.substring(0, k), l.substring(k + 1));
+            }
+        } catch (Exception ignorar) { }
+        if (lista.isEmpty()) { aviso("No hay nada que devolver"); return; }
+        new AlertDialog.Builder(this).setTitle("↩ Devolver «Otras»")
+            .setMessage("Devuelvo " + lista.size() + " fotos a la carpeta donde estaban.")
+            .setPositiveButton("DEVOLVER", (d, w) -> empezarMover(lista, true))
+            .setNegativeButton("CANCELAR", null).show();
+    }
+
+    private void empezarMover(java.util.ArrayList<android.net.Uri> lista, boolean devolver) {
+        colaMover.clear();
+        colaMover.addAll(lista);
+        modoDevolver = devolver;
+        movidasTotal = 0; fallosTotal = 0; totalMover = lista.size();
+        ordenando = true;
+        siguienteLote();
+    }
+
+    private void siguienteLote() {
+        if (colaMover.isEmpty()) {
+            ordenando = false;
+            estado.setText(modoDevolver ? "✓ Devueltas " + movidasTotal : "✓ Movidas " + movidasTotal);
+            detalle.setText(fallosTotal > 0 ? fallosTotal + " no se pudieron mover" : "");
+            return;
+        }
+        loteActual = new java.util.ArrayList<>(colaMover.subList(0, Math.min(300, colaMover.size())));
+        colaMover.subList(0, loteActual.size()).clear();
+        try {
+            android.app.PendingIntent pi = android.provider.MediaStore.createWriteRequest(getContentResolver(), loteActual);
+            startIntentSenderForResult(pi.getIntentSender(), REQ_MOVER, null, 0, 0, 0);
+        } catch (Throwable e) {
+            ordenando = false;
+            aviso("No se pudo pedir permiso: " + e.getMessage());
+        }
+    }
+
+    private void moverLoteConcedido() {
+        final java.util.ArrayList<android.net.Uri> lote = loteActual;
+        estado.setText(modoDevolver ? "Devolviendo…" : "Moviendo…");
+        detalle.setText((totalMover - colaMover.size()) + " de " + totalMover);
+        new Thread(() -> {
+            int ok = 0, mal = 0;
+            final java.util.HashSet<String> hechas = new java.util.HashSet<>();
+            java.io.FileWriter log = null;
+            try {
+                if (!modoDevolver) log = new java.io.FileWriter(archivoLog(), true);
+                for (android.net.Uri u : lote) {
+                    try {
+                        String destino;
+                        if (modoDevolver) {
+                            destino = origenes.get(u.toString());
+                            if (destino == null || destino.isEmpty()) { mal++; continue; }
+                        } else {
+                            String orig = "";
+                            try (android.database.Cursor cu = getContentResolver().query(u,
+                                    new String[]{android.provider.MediaStore.MediaColumns.RELATIVE_PATH}, null, null, null)) {
+                                if (cu != null && cu.moveToFirst() && cu.getString(0) != null) orig = cu.getString(0);
+                            }
+                            if (orig.isEmpty()) { mal++; continue; }
+                            log.write(u.toString() + "|" + orig + "\n");
+                            log.flush();
+                            destino = CARPETA_OTRAS;
+                        }
+                        android.content.ContentValues cv = new android.content.ContentValues();
+                        cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, destino);
+                        if (getContentResolver().update(u, cv, null, null) > 0) { ok++; hechas.add(u.toString()); }
+                        else mal++;
+                    } catch (Throwable e) { mal++; }
+                }
+            } catch (Throwable e) {
+                android.util.Log.e("KULI_FOTOS", "Mover", e);
+            } finally {
+                try { if (log != null) log.close(); } catch (Throwable ignorar) { }
+            }
+            if (modoDevolver) quitarDelLog(hechas);
+            final int okF = ok, malF = mal;
+            runOnUiThread(() -> {
+                movidasTotal += okF;
+                fallosTotal += malF;
+                siguienteLote();
+            });
+        }).start();
+    }
+
+    private void quitarDelLog(java.util.Set<String> hechas) {
+        try {
+            java.util.ArrayList<String> quedan = new java.util.ArrayList<>();
+            try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(archivoLog()), "UTF-8"))) {
+                String l;
+                while ((l = br.readLine()) != null) {
+                    int k = l.indexOf('|');
+                    if (k > 0 && hechas.contains(l.substring(0, k))) continue;
+                    quedan.add(l);
+                }
+            }
+            try (java.io.FileWriter fw = new java.io.FileWriter(archivoLog(), false)) {
+                for (String l : quedan) fw.write(l + "\n");
+            }
+        } catch (Throwable ignorar) { }
+    }
+
     private void elegirFotoManual() {
         try {
             android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_GET_CONTENT);
@@ -517,6 +706,16 @@ fila2.addView(nas, lpCol); p.addView(fila2);
     @Override
     protected void onActivityResult(int req, int res, android.content.Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_MOVER) {
+            if (res == RESULT_OK) moverLoteConcedido();
+            else {
+                colaMover.clear();
+                ordenando = false;
+                estado.setText("Cancelado");
+                detalle.setText(movidasTotal > 0 ? "Lo movido hasta ahora sigue en «KULI Otras»" : "No se ha movido nada");
+            }
+            return;
+        }
         if (req == REQ_ELEGIR_FOTO && res == RESULT_OK && data != null && data.getData() != null) {
             final android.net.Uri uri = data.getData();
             aviso("⬆️ Subiendo foto elegida al NAS...");
