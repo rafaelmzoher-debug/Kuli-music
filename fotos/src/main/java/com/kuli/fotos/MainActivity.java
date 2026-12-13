@@ -515,6 +515,7 @@ fila2.addView(nas, lpCol); p.addView(fila2);
     private static final int REQ_MOVER = 9777;
     private static final String CARPETA_OTRAS = "Pictures/KULI Otras/";
     private volatile boolean ordenando = false;
+    private String ultimoCorte = "";
     private final AtomicBoolean cancelarOrden = new AtomicBoolean(false);
     private final java.util.ArrayList<android.net.Uri> colaMover = new java.util.ArrayList<>();
     private java.util.ArrayList<android.net.Uri> loteActual = new java.util.ArrayList<>();
@@ -537,8 +538,17 @@ fila2.addView(nas, lpCol); p.addView(fila2);
     private void revisarGaleria() {
         ordenando = true;
         cancelarOrden.set(false);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         estado.setText("Revisando tu galería…");
         detalle.setText("Deja la pantalla encendida");
+        final SharedPreferences ord = getSharedPreferences("orden", MODE_PRIVATE);
+        // V1.8: si la app se cortó en una foto concreta, esa foto se deja como dudosa y se sigue
+        final String corte = ord.getString("en_curso", "");
+        if (!corte.isEmpty()) {
+            String[] cp = corte.split("\\|");
+            if (cp.length > 0) ord.edit().putInt("t_" + cp[0], 3).remove("en_curso").commit();
+            ultimoCorte = cp.length >= 3 ? cp[1] + " (" + (Long.parseLong(cp[2].isEmpty() ? "0" : cp[2]) / 1024) + " KB)" : "";
+        } else ultimoCorte = "";
         new Thread(() -> {
             final java.util.ArrayList<CopiaFotos.Item> todas = CopiaFotos.todas(this);
             final int total = todas.size();
@@ -549,8 +559,12 @@ fila2.addView(nas, lpCol); p.addView(fila2);
                 if (cancelarOrden.get()) break;
                 hechas++;
                 if (it.video) { c[3]++; continue; }
-                int tipo;
-                try { tipo = CopiaFotos.clasificarPersonaOAnimal(this, it); } catch (Throwable e) { tipo = 3; }
+                int tipo = ord.getInt("t_" + it.clave, -1);
+                if (tipo < 0) {
+                    ord.edit().putString("en_curso", it.clave + "|" + it.nombre + "|" + it.tam).commit();
+                    try { tipo = CopiaFotos.clasificarPersonaOAnimal(this, it); } catch (Throwable e) { tipo = 3; }
+                    ord.edit().putInt("t_" + it.clave, tipo).remove("en_curso").apply();
+                }
                 if (tipo == 1) c[0]++;
                 else if (tipo == 2) c[1]++;
                 else if (tipo == 3) c[2]++;
@@ -561,11 +575,14 @@ fila2.addView(nas, lpCol); p.addView(fila2);
                 }
             }
             final boolean parado = cancelarOrden.get();
+            if (!parado) ord.edit().clear().apply();
             runOnUiThread(() -> {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 ordenando = false;
                 estado.setText(parado ? "Parado" : "✓ Revisión terminada");
                 detalle.setText("");
-                String t = "Personas: " + c[0] + "\nAnimales: " + c[1] + "\nDudosas (se quedan): " + c[2]
+                String t = (ultimoCorte.isEmpty() ? "" : "⚠ La vez anterior la app se cortó con: " + ultimoCorte + ". La dejo como dudosa.\n\n")
+                    + "Personas: " + c[0] + "\nAnimales: " + c[1] + "\nDudosas (se quedan): " + c[2]
                     + "\nVídeos: " + c[3] + "\nOtras (ni personas ni animales): " + c[4];
                 if (otras.isEmpty()) {
                     new AlertDialog.Builder(this).setTitle("🗂 Resultado").setMessage(t + "\n\nNo hay nada que mover.")
