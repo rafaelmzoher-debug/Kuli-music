@@ -478,6 +478,27 @@ final class CopiaFotos {
         }
     }
 
+    // V1.9: un solo detector y un solo etiquetador para toda la revisión (crear uno por foto agotaba la memoria)
+    private static com.google.mlkit.vision.face.FaceDetector detCaras;
+    private static com.google.mlkit.vision.label.ImageLabeler etiqueta;
+
+    private static synchronized com.google.mlkit.vision.face.FaceDetector detectorCaras() {
+        if (detCaras == null) detCaras = com.google.mlkit.vision.face.FaceDetection.getClient(
+            new com.google.mlkit.vision.face.FaceDetectorOptions.Builder()
+                .setPerformanceMode(com.google.mlkit.vision.face.FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                .setMinFaceSize(0.03f)
+                .build());
+        return detCaras;
+    }
+
+    private static synchronized com.google.mlkit.vision.label.ImageLabeler etiquetador() {
+        if (etiqueta == null) etiqueta = com.google.mlkit.vision.label.ImageLabeling.getClient(
+            new com.google.mlkit.vision.label.defaults.ImageLabelerOptions.Builder()
+                .setConfidenceThreshold(0.50f)
+                .build());
+        return etiqueta;
+    }
+
     private static int clasificarBitmap(android.graphics.Bitmap bmp) {
         try {
             com.google.mlkit.vision.common.InputImage img = com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0);
@@ -489,28 +510,17 @@ final class CopiaFotos {
 
     private static int clasificarInputImage(com.google.mlkit.vision.common.InputImage img) throws Exception {
         try {
-            com.google.mlkit.vision.face.FaceDetector fd = com.google.mlkit.vision.face.FaceDetection.getClient(
-                new com.google.mlkit.vision.face.FaceDetectorOptions.Builder()
-                    .setPerformanceMode(com.google.mlkit.vision.face.FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
-                    .setMinFaceSize(0.03f)
-                    .build()
-            );
+            com.google.mlkit.vision.face.FaceDetector fd = detectorCaras();
             java.util.List<com.google.mlkit.vision.face.Face> faces =
                 com.google.android.gms.tasks.Tasks.await(fd.process(img), 8, java.util.concurrent.TimeUnit.SECONDS);
-            fd.close();
             if (faces != null && !faces.isEmpty()) {
                 return 1;
             }
         } catch (Throwable ignored) {}
 
-        com.google.mlkit.vision.label.ImageLabeler labeler = com.google.mlkit.vision.label.ImageLabeling.getClient(
-            new com.google.mlkit.vision.label.defaults.ImageLabelerOptions.Builder()
-                .setConfidenceThreshold(0.50f)
-                .build()
-        );
+        com.google.mlkit.vision.label.ImageLabeler labeler = etiquetador();
         java.util.List<com.google.mlkit.vision.label.ImageLabel> labels =
             com.google.android.gms.tasks.Tasks.await(labeler.process(img), 8, java.util.concurrent.TimeUnit.SECONDS);
-        labeler.close();
         boolean persona = false, animal = false, duda = false;
         java.util.List<String> gente = java.util.Arrays.asList("person", "selfie", "baby", "child", "crowd", "smile", "team");
         java.util.List<String> indicios = java.util.Arrays.asList("hand", "hair", "skin", "eyelash", "mouth", "beard", "dude", "lady");
