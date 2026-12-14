@@ -1,6 +1,7 @@
 package com.kuli.fotos;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -114,6 +115,10 @@ public class GaleriaActivity extends Activity {
         };
         rejilla.setAdapter(adaptador);
         rejilla.setOnItemClickListener((p, v, i, id) -> alTocar(i));
+        rejilla.setOnItemLongClickListener((p, v, i, id) -> {
+            if (i >= 0 && i < elems.size() && !elems.get(i).carpeta) { preguntarBorrar(i, false); return true; }
+            return false;
+        });
         cuerpo.addView(rejilla, new FrameLayout.LayoutParams(-1, -1));
         vacio = new TextView(this);
         vacio.setTextColor(GRIS);
@@ -363,6 +368,12 @@ public class GaleriaActivity extends Activity {
         Button sig = flecha("›");
         sig.setOnClickListener(v -> { int j = siguienteFoto(actual, 1); if (j >= 0) mostrarFoto(j); });
         caja.addView(sig, new FrameLayout.LayoutParams(dp(56), dp(96), Gravity.END | Gravity.CENTER_VERTICAL));
+        Button papelera = new Button(this);
+        papelera.setText("🗑 Borrar");
+        papelera.setTextColor(Color.WHITE);
+        papelera.setBackgroundColor(Color.argb(140, 170, 30, 30));
+        papelera.setOnClickListener(v -> { if (actual >= 0) preguntarBorrar(actual, true); });
+        caja.addView(papelera, new FrameLayout.LayoutParams(-2, dp(48), Gravity.TOP | Gravity.END));
         dlgFoto.setContentView(caja);
         dlgFoto.setOnDismissListener(d -> { actual = -1; visor.setImageDrawable(null); });
         dlgFoto.show();
@@ -406,6 +417,61 @@ public class GaleriaActivity extends Activity {
                 });
             });
         } catch (Exception ignorar) { }
+    }
+
+    // ---------- Borrar ----------
+    private static final String PAPELERA = CopiaFotos.CARPETA + "\\Papelera";
+
+    private void preguntarBorrar(final int idx, final boolean desdeVisor) {
+        final Elem e = elems.get(idx);
+        final boolean yaEnPapelera = e.ruta.startsWith(PAPELERA + "\\");
+        new AlertDialog.Builder(this)
+            .setTitle(yaEnPapelera ? "Borrar para siempre" : "Borrar del NAS")
+            .setMessage(yaEnPapelera
+                ? e.nombre + "\n\nSe borra del NAS y no se puede recuperar."
+                : e.nombre + "\n\nSe mueve a la carpeta «Papelera» del NAS. Desde ahí la puedes recuperar o borrar del todo.")
+            .setPositiveButton(yaEnPapelera ? "BORRAR" : "A LA PAPELERA", (d, w) -> borrar(e, yaEnPapelera, desdeVisor))
+            .setNegativeButton("CANCELAR", null).show();
+    }
+
+    private void borrar(final Elem e, final boolean definitivo, final boolean desdeVisor) {
+        listador.execute(() -> {
+            String error = null;
+            try {
+                DiskShare d = disco();
+                if (definitivo) {
+                    d.rm(e.ruta);
+                } else {
+                    if (!d.folderExists(PAPELERA)) d.mkdir(PAPELERA);
+                    String destino = PAPELERA + "\\" + e.nombre;
+                    if (d.fileExists(destino)) destino = PAPELERA + "\\" + System.currentTimeMillis() + "_" + e.nombre;
+                    try (File f = d.openFile(e.ruta, EnumSet.of(AccessMask.DELETE, AccessMask.GENERIC_READ), null,
+                            SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN,
+                            EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE))) {
+                        f.rename(destino);
+                    }
+                }
+            } catch (Throwable t) {
+                error = t.getClass().getSimpleName() + (t.getMessage() != null ? ": " + t.getMessage() : "");
+            }
+            final String fallo = error;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (fallo != null) { aviso("No se pudo borrar. " + fallo); return; }
+                int pos = elems.indexOf(e);
+                if (pos < 0) return;
+                elems.remove(pos);
+                adaptador.notifyDataSetChanged();
+                vacio.setVisibility(elems.isEmpty() ? View.VISIBLE : View.GONE);
+                aviso(definitivo ? "Borrada" : "Movida a la Papelera");
+                if (desdeVisor) {
+                    int j = siguienteFoto(pos - 1, 1);
+                    if (j < 0) j = siguienteFoto(pos, -1);
+                    if (j >= 0) mostrarFoto(j);
+                    else if (dlgFoto != null) dlgFoto.dismiss();
+                }
+            });
+        });
     }
 
     // ---------- Vídeos ----------
