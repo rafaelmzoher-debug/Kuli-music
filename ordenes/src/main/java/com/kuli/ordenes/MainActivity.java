@@ -2250,6 +2250,12 @@ public class MainActivity extends Activity {
         lh.leftMargin = dp(8);
         fila4.addView(his, lh);
         p.addView(fila4, margen(-1, -2, 8));
+        // V267: 9 materiales de la entrega (captura del Navegador)
+        if (!BuildConfig.EQUIPO && !getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("entrega9_v267", false)) {
+            Button r9 = boton("➕  Añadir entrega (6 routers + 3 cables)", true);
+            r9.setOnClickListener(v -> anadirEntregaNueve());
+            p.addView(r9, margen(-1, dp(46), 8));
+        }
         // V266: otros 10 equipos de las fotos del 11/12
         if (!BuildConfig.EQUIPO && !getSharedPreferences("ordenes", MODE_PRIVATE).getBoolean("fotos10_v266", false)) {
             Button r10 = boton("➕  Añadir 10 equipos de las fotos (nuevas)", true);
@@ -2441,6 +2447,13 @@ public class MainActivity extends Activity {
             {"00415959", "B014DF25A5D0"}, {"00413012", "88337453D620"},
             {"00412967", "88FEB68139A0"}, {"00412967", "88FEB680A340"}, {"00412967", "88FEB6887CA0"},
             {"00412967", "88FEB605AB10"}, {"00412967", "88FEB604F5D0"}, {"00412967", "88FEB6055E40"}});
+    }
+
+    private void anadirEntregaNueve() {
+        anadirPorFotos("9 de la entrega", "entrega9_v267", new String[][] {
+            {"00412967", "88FEB688CDB0"}, {"00412967", "88FEB6888DC0"}, {"00412967", "88FEB688B0F0"},
+            {"00412967", "88FEB6891C50"}, {"00412967", "88FEB6709AC0"}, {"00412967", "88FEB67099C0"},
+            {"00530151", "26/000983"}, {"00530152", "26/014893"}, {"00530153", "26/015770"}});
     }
 
     private void anadirDiezPorFotos() {
