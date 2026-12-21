@@ -53,10 +53,9 @@ public class KuliPlaybackService extends Service {
             });
             return;
         }
-        Intent i = new Intent(this, MainActivity.class);
-        i.setAction(act);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        startActivity(i);
+        // PARCHES-KULI: con la app cerrada Android no deja abrir la pantalla desde
+        // segundo plano. El startActivity de antes fallaba y la orden se perdia igual.
+        MainActivity.diag("SERVICIO: orden " + act + " sin app viva, no se abre la pantalla");
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
