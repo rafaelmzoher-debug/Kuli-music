@@ -278,7 +278,7 @@ public class AutoService extends MediaBrowserService {
                 try { x.start(); } catch (Exception ignorar) { }
                 sonando = true;
                 poner(PlaybackState.STATE_PLAYING);
-                try { startForegroundService(new Intent(this, AutoService.class)); } catch (Throwable ignorar) { }
+                try { startForeground(1, notificacion()); } catch (Throwable ignorar) { }   // PARCHES-KULI: ya somos el servicio
             });
             mp.setOnErrorListener((x, w, e) -> {
                 sonando = false;
@@ -299,7 +299,7 @@ public class AutoService extends MediaBrowserService {
                 pedirFoco();
                 mp.start(); sonando = true;
                 poner(PlaybackState.STATE_PLAYING);
-                try { startForegroundService(new Intent(this, AutoService.class)); } catch (Throwable ignorar) { }
+                try { startForeground(1, notificacion()); } catch (Throwable ignorar) { }   // PARCHES-KULI: ya somos el servicio
                 return;
             } catch (Exception ignorar) { }
         }
