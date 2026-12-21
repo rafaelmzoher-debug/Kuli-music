@@ -1,5 +1,4 @@
 plugins { id("com.android.application") }
-
 android {
     signingConfigs {
         getByName("debug") {
@@ -14,12 +13,10 @@ android {
     defaultConfig {
         applicationId = "com.kuli.music"
         minSdk = 26
-        targetSdk = 34          // estaba en 28; 34 es lo que exige Play y lo que activa
-                                // los servicios en primer plano modernos
+        targetSdk = 28
         versionCode = 380
         versionName = "3.80"
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
-
 dependencies { implementation("com.hierynomus:smbj:0.13.0") }
