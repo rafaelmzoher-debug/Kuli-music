@@ -2194,6 +2194,9 @@ public class MainActivity extends Activity {
         Button lis = boton("📋  Pegar lista con series", false);
         lis.setOnClickListener(v -> anadirListaPegada());
         p.addView(lis, margen(-1, dp(46), 8));
+        Button hs = boton("🔎  Historial de un nº de serie", false);
+        hs.setOnClickListener(v -> pedirHistorialSerie());
+        p.addView(hs, margen(-1, dp(46), 8));
         LinearLayout fila2 = new LinearLayout(this);
         Button alb = boton("📥  Cargar albarán", false);
         alb.setOnClickListener(v -> cargarAlbaran());
@@ -2515,6 +2518,74 @@ public class MainActivity extends Activity {
                 aviso("✓ Añadidos " + nuevas + (repetidas > 0 ? " · " + repetidas + " ya estaban" : ""));
                 mostrarAlmacen();
             }).setNegativeButton("AHORA NO", null).show();
+    }
+
+    // V269: historial de un número de serie (dónde está, cuándo entró y por dónde ha pasado)
+    private void pedirHistorialSerie() {
+        final EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setHint("Nº de serie (ej. 88FEB688CDB0)");
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        new AlertDialog.Builder(this).setTitle("🔎 Historial de un nº de serie").setView(e)
+            .setPositiveButton("BUSCAR", (d, w) -> {
+                String v = e.getText().toString().trim().replace(" ", "").toUpperCase(Locale.ROOT);
+                if (v.length() < 5) { aviso("Escribe al menos 5 caracteres"); return; }
+                mostrarHistorialSerie(v);
+            })
+            .setNeutralButton("📷 ESCANEAR", (d, w) -> escanear(raw -> mostrarHistorialSerie(raw.trim().toUpperCase(Locale.ROOT))))
+            .setNegativeButton("CANCELAR", null).show();
+    }
+
+    private void buscarEnFichero(File f, String etiqueta, String serie, StringBuilder sb) {
+        if (f == null || !f.isFile()) return;
+        int hits = 0;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"))) {
+            String linea;
+            while ((linea = r.readLine()) != null) {
+                if (!linea.toUpperCase(Locale.ROOT).contains(serie)) continue;
+                String l = linea.trim();
+                if (l.length() > 140) l = l.substring(0, 140) + "…";
+                sb.append("• ").append(etiqueta).append(": ").append(l).append("\n");
+                if (++hits >= 6) break;
+            }
+        } catch (Exception ignorar) { }
+    }
+
+    private void mostrarHistorialSerie(final String serie) {
+        new Thread(() -> {
+            final StringBuilder sb = new StringBuilder();
+            Almacen.Item it = almacen.buscarPorRaw(serie);
+            if (it != null) {
+                String raw = it.raws.contains(serie) ? serie : null;
+                if (raw == null) for (String x : it.raws) if (x.equalsIgnoreCase(serie)) { raw = x; break; }
+                long fe = almacen.fechaDe(it, raw);
+                sb.append("📦 EN TU ALMACÉN\n").append(it.nombre).append(" (").append(it.codigo).append(")\n");
+                if (fe > 0) sb.append("Entró: ").append(new SimpleDateFormat("dd/MM/yyyy", Locale.ROOT).format(new Date(fe))).append("\n");
+                sb.append("\n");
+            } else {
+                sb.append("📦 No está ahora en tu almacén.\n\n");
+            }
+            StringBuilder mov = new StringBuilder();
+            buscarEnFichero(ficheroTraspasos(), "Traspaso", serie, mov);
+            buscarEnFichero(new File(raiz, "averiados_devolver.txt"), "Averiado", serie, mov);
+            buscarEnFichero(new File(raiz, "historial_repuestos.txt"), "Reposición", serie, mov);
+            buscarEnFichero(fHistorial(), "Albarán", serie, mov);
+            File[] ords = carpetaOrdenes == null ? null : carpetaOrdenes.listFiles();
+            if (ords != null) {
+                for (File d : ords) {
+                    if (!d.isDirectory()) continue;
+                    buscarEnFichero(new File(d, "material.txt"), "Orden " + d.getName(), serie, mov);
+                    buscarEnFichero(new File(d, "averia_retirada.txt"), "Avería en " + d.getName(), serie, mov);
+                }
+            }
+            if (mov.length() == 0) sb.append("No aparece en traspasos, órdenes ni albaranes guardados.");
+            else sb.append("📜 MOVIMIENTOS\n").append(mov);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                new AlertDialog.Builder(this).setTitle("🔎 " + serie).setMessage(sb.toString())
+                    .setPositiveButton("OK", null).show();
+            });
+        }).start();
     }
 
     // V268: añadir de golpe una lista de números de serie escrita o pegada (sin subir archivos)
