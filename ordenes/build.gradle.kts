@@ -27,8 +27,8 @@ android {
         manifestPlaceholders["etiqueta"] = if (equipo) "CIRCET ORDENES EQUIPO" else "CIRCET ORDENES"
         minSdk = 26
         targetSdk = 28
-        versionCode = 81
-        versionName = "2.68"
+        versionCode = 82
+        versionName = "2.69"
     }
     buildFeatures { buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
